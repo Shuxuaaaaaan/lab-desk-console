@@ -1,0 +1,40 @@
+{
+  "presence": {
+    "phone_ip": "192.168.31.50",
+    "phone_bt_name": "iPhone",
+    "check_interval_seconds": 15,
+    "away_timeout_seconds": 180,
+    "auto_turn_off_light": true
+  },
+  "lightbar": {
+    "ip": "192.168.31.200",
+    "token": "your_lightbar_token_here",
+    "model": "yeelink.light.lamp15",
+    "current_brightness": 85,
+    "current_temp": 5000,
+    "is_on": true,
+    "presets": {
+      "work": {"brightness": 85, "temp": 5000},
+      "study": {"brightness": 100, "temp": 4000},
+      "entertainment": {"brightness": 30, "temp": 3000},
+      "rest": {"brightness": 15, "temp": 2700}
+    }
+  },
+  "server": {
+    "host": "192.168.31.100",
+    "port": 22,
+    "username": "shuxuan",
+    "key_path": "",
+    "password": "",
+    "check_interval_seconds": 10
+  },
+  "bluetooth": {
+    "check_interval_seconds": 30,
+    "low_battery_threshold": 20
+  },
+  "timer": {
+    "pomodoro_minutes": 25,
+    "sedentary_reminder_minutes": 50,
+    "sound_alert": false
+  }
+}
