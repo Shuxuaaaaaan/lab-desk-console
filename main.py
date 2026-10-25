@@ -4,16 +4,17 @@ import gc
 import ctypes
 import winreg
 
-# 1. 显式设置 Windows 原生 AppUserModelID
+# 1. 显式设置 Windows 原生 AppUserModelID，使系统通知识别为「工位中控台」
 APP_ID = "Shuxuan.LabDeskConsole.App"
 try:
     ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)
 except Exception:
     pass
 
-from PyQt6.QtCore import Qt, QTimer, QPointF, QRectF
+from PyQt6.QtCore import Qt, QTimer, QPointF, QRectF, QByteArray
 from PyQt6.QtWidgets import QApplication, QSystemTrayIcon, QMenu
-from PyQt6.QtGui import QIcon, QPainter, QColor, QPen, QBrush, QAction, QPixmap, QPainterPath
+from PyQt6.QtGui import QIcon, QPainter, QAction, QPixmap
+from PyQt6.QtSvg import QSvgRenderer
 
 from config_manager import ConfigManager
 from device_lightbar import Mijia1SLight
@@ -21,6 +22,7 @@ from monitor_bluetooth import BluetoothBatteryMonitor
 from presence_detector import PresenceDetector
 from timer_manager import TimerManager
 from ui_console import ConsoleFlyout
+from ui_countdown import PresenceCountdownPill
 from register_shortcut import register_app_shortcut
 from monitors_automation import WindowsSessionMonitor, FullscreenMonitor, CameraMonitor
 
@@ -56,70 +58,27 @@ def set_autostart(enable: bool):
         pass
 
 
+# ================= 官方 Google Material Symbols 浅色单色线条矢量托盘图标 =================
+# 采用标准 24x24 Material Symbols Lightbulb Outline，完美契合 Windows 11/10 原生任务栏
+SVG_GOOGLE_LIGHT_ON = """<svg xmlns="http://www.w3.org/2000/svg" height="24" width="24" viewBox="0 0 24 24">
+  <path fill="#f8fafc" d="M9 21c0 .55.45 1 1 1h4c.55 0 1-.45 1-1v-1H9v1zm3-19C8.14 2 5 5.14 5 9c0 2.38 1.19 4.47 3 5.74V17c0 .55.45 1 1 1h6c.55 0 1-.45 1-1v-2.26c1.81-1.27 3-3.36 3-5.74 0-3.86-3.14-7-7-7zm2.85 11.1l-.85.6V16h-4v-2.3l-.85-.6C7.8 12.16 7 10.63 7 9c0-2.76 2.24-5 5-5s5 2.24 5 5c0 1.63-.8 3.16-2.15 4.1z"/>
+</svg>"""
+
+SVG_GOOGLE_LIGHT_OFF = """<svg xmlns="http://www.w3.org/2000/svg" height="24" width="24" viewBox="0 0 24 24">
+  <path fill="#64748b" d="M9 21c0 .55.45 1 1 1h4c.55 0 1-.45 1-1v-1H9v1zm3-19C8.14 2 5 5.14 5 9c0 2.38 1.19 4.47 3 5.74V17c0 .55.45 1 1 1h6c.55 0 1-.45 1-1v-2.26c1.81-1.27 3-3.36 3-5.74 0-3.86-3.14-7-7-7zm2.85 11.1l-.85.6V16h-4v-2.3l-.85-.6C7.8 12.16 7 10.63 7 9c0-2.76 2.24-5 5-5s5 2.24 5 5c0 1.63-.8 3.16-2.15 4.1z"/>
+</svg>"""
+
+
 def create_tray_icon(is_present: bool = True, light_on: bool = True) -> QIcon:
-    """动态生成具有工位在线/挂灯状态的高清矢量托盘图标 (64x64 超采样抗锯齿)"""
+    """使用 Google Material Symbols 官方单色线条图标渲染托盘图标，开灯为亮白，关灯为静默深灰"""
     size = 64
+    svg_str = SVG_GOOGLE_LIGHT_ON if light_on else SVG_GOOGLE_LIGHT_OFF
+    renderer = QSvgRenderer(QByteArray(svg_str.encode("utf-8")))
     pixmap = QPixmap(size, size)
     pixmap.fill(Qt.GlobalColor.transparent)
-
     p = QPainter(pixmap)
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
-
-    scale = size / 64.0
-
-    # 1. 挂灯下射光锥 (Illumination Cone)
-    if light_on:
-        p.setPen(Qt.PenStyle.NoPen)
-        cone_path = QPainterPath()
-        cone_path.moveTo(22 * scale, 16 * scale)
-        cone_path.lineTo(42 * scale, 16 * scale)
-        cone_path.lineTo(52 * scale, 48 * scale)
-        cone_path.lineTo(12 * scale, 48 * scale)
-        cone_path.closeSubpath()
-        p.fillPath(cone_path, QBrush(QColor(245, 158, 11, 45)))
-
-    # 2. 显示器屏幕 (Monitor Screen)
-    screen_rect = QRectF(8 * scale, 18 * scale, 48 * scale, 34 * scale)
-    p.setPen(QPen(QColor("#94a3b8"), 2.2 * scale))
-    p.setBrush(QBrush(QColor("#0f172a")))
-    p.drawRoundedRect(screen_rect, 5 * scale, 5 * scale)
-
-    # 显示器底部极简底座
-    stand_rect = QRectF(22 * scale, 54 * scale, 20 * scale, 2.5 * scale)
-    p.setPen(Qt.PenStyle.NoPen)
-    p.setBrush(QBrush(QColor("#64748b")))
-    p.drawRoundedRect(stand_rect, 1.2 * scale, 1.2 * scale)
-    p.drawRect(QRectF(29 * scale, 52 * scale, 6 * scale, 2.5 * scale))
-
-    # 3. 屏幕挂灯本体 (Screen Light Bar)
-    p.setBrush(QBrush(QColor("#475569")))
-    p.drawRoundedRect(QRectF(28 * scale, 12 * scale, 8 * scale, 8 * scale), 2 * scale, 2 * scale)
-
-    bar_rect = QRectF(6 * scale, 10 * scale, 52 * scale, 6.5 * scale)
-    if light_on:
-        p.setBrush(QBrush(QColor("#f59e0b")))
-        p.setPen(QPen(QColor("#d97706"), 0.8 * scale))
-        p.drawRoundedRect(bar_rect, 3.25 * scale, 3.25 * scale)
-
-        p.setBrush(QBrush(QColor("#ffffff")))
-        p.setPen(Qt.PenStyle.NoPen)
-        p.drawRoundedRect(QRectF(9 * scale, 11.5 * scale, 46 * scale, 3.5 * scale), 1.75 * scale, 1.75 * scale)
-    else:
-        p.setBrush(QBrush(QColor("#475569")))
-        p.setPen(QPen(QColor("#334155"), 0.8 * scale))
-        p.drawRoundedRect(bar_rect, 3.25 * scale, 3.25 * scale)
-
-    # 4. 右下角工位感知指示徽标
-    dot_center = QPointF(51 * scale, 48 * scale)
-    dot_radius = 6.5 * scale
-
-    p.setPen(QPen(QColor("#0f172a"), 2.2 * scale))
-    if is_present:
-        p.setBrush(QBrush(QColor("#10b981")))
-    else:
-        p.setBrush(QBrush(QColor("#64748b")))
-    p.drawEllipse(dot_center, dot_radius, dot_radius)
-
+    renderer.render(p, QRectF(4, 4, size - 8, size - 8))
     p.end()
     return QIcon(pixmap)
 
@@ -130,10 +89,9 @@ class LabDeskApp:
         config_path = os.path.join(base_dir, "config.json")
         self.cfg = ConfigManager(config_path)
 
-        # 确保快捷方式就绪
         register_app_shortcut()
 
-        # 加载定制高清应用图标
+        # 加载定制高清应用图标 (用于通知消息卡片、窗口图标)
         self.ico_path = os.path.join(base_dir, "app_icon.ico")
         self.png_path = os.path.join(base_dir, "app_icon.png")
         self.app_icon = QIcon(self.ico_path)
@@ -164,12 +122,19 @@ class LabDeskApp:
             sedentary_minutes=self.cfg.get("timer", "sedentary_reminder_minutes", 50)
         )
 
-        # 状态备份（用于联动恢复）
+        # 状态备份
         self.was_on_before_lock = self.light.power
         self.brightness_before_lock = self.light.brightness
         self.pre_game_brightness = None
         self.pre_camera_was_on = False
         self.pre_camera_brightness = None
+
+        # 离网确认倒计时状态与弹窗组件
+        self.is_countdown_active = False
+        self.countdown_pill = PresenceCountdownPill()
+        self.countdown_pill.confirmed.connect(self._on_presence_confirmed)
+        self.countdown_pill.timeout.connect(self._on_presence_countdown_timeout)
+        self.countdown_pill.lock_now.connect(self._on_presence_lock_now)
 
         # 智能联动监控服务 (锁屏/全屏/摄像头)
         self.session_monitor = WindowsSessionMonitor(
@@ -196,6 +161,7 @@ class LabDeskApp:
         self.tray_icon.setIcon(create_tray_icon(is_present=True, light_on=self.light.power))
         self.tray_icon.setToolTip("工位中控台 (Lab Desk Console)")
         self.tray_icon.activated.connect(self._on_tray_activated)
+        self.tray_icon.messageClicked.connect(self._on_tray_message_clicked)
 
         self._build_tray_menu()
         self.tray_icon.show()
@@ -320,7 +286,7 @@ class LabDeskApp:
         if hasattr(self, "act_power"):
             self.act_power.setText("关灯" if self.light.power else "开灯")
 
-    # ================= 智能自动化联动核心 =================
+    # ================= 智能自动化联动 (静默优雅，杜绝通知轰炸) =================
 
     def _on_screen_lock(self):
         """Win+L 锁屏或系统休眠"""
@@ -343,42 +309,29 @@ class LabDeskApp:
                 self._update_tray_icon()
 
     def _on_fullscreen_enter(self):
-        """全屏游戏或观影沉浸模式"""
+        """全屏游戏或观影沉浸模式（静默调光，不弹通知）"""
         if self.fullscreen_monitor.is_session_locked:
             return
         if not self.cfg.get("automation", "fullscreen_game_sync", True):
             return
         if self.camera_monitor.is_camera_active:
             return
-        # 原本就是关灯状态时，绝不擅自开灯
         if not self.light.power:
             return
 
         self.pre_game_brightness = self.light.brightness
         dim_val = self.cfg.get("automation", "fullscreen_dim_brightness", 25)
         self.light.set_brightness(dim_val)
-        self.tray_icon.showMessage(
-            "全屏沉浸模式",
-            f"检测到全屏应用，挂灯已自动压暗至 {dim_val}%。",
-            self.app_icon,
-            2500
-        )
 
     def _on_fullscreen_exit(self):
-        """退出全屏状态"""
+        """退出全屏状态（静默恢复，不弹通知）"""
         if self.cfg.get("automation", "fullscreen_game_sync", True) and hasattr(self, "pre_game_brightness") and self.pre_game_brightness is not None:
             if self.light.power:
                 self.light.set_brightness(self.pre_game_brightness)
-                self.tray_icon.showMessage(
-                    "退出沉浸模式",
-                    f"已恢复全屏前亮度 ({self.pre_game_brightness}%)。",
-                    self.app_icon,
-                    2000
-                )
             self.pre_game_brightness = None
 
     def _on_camera_activated(self):
-        """检测到摄像头开启（视频会议/通话）"""
+        """检测到摄像头开启（视频会议/通话，静默切换补光）"""
         if self.cfg.get("automation", "camera_sync", True):
             self.pre_camera_was_on = self.light.power
             self.pre_camera_brightness = self.light.brightness
@@ -386,65 +339,91 @@ class LabDeskApp:
             if not self.light.power:
                 self.light.set_power(True)
             self.light.set_brightness(fill_val)
-            self.tray_icon.showMessage(
-                "视频会议补光",
-                f"检测到摄像头已启动，挂灯已自动切换为 {fill_val}% 补光。",
-                self.app_icon,
-                2500
-            )
             self._update_tray_icon()
 
     def _on_camera_deactivated(self):
-        """摄像头关闭"""
+        """摄像头关闭（静默恢复）"""
         if self.cfg.get("automation", "camera_sync", True) and hasattr(self, "pre_camera_brightness") and self.pre_camera_brightness is not None:
             if not getattr(self, "pre_camera_was_on", True):
                 self.light.set_power(False)
             else:
                 self.light.set_brightness(self.pre_camera_brightness)
             self.pre_camera_brightness = None
-            self.tray_icon.showMessage(
-                "退出会议补光",
-                "摄像头已关闭，挂灯已恢复日常照明。",
-                self.app_icon,
-                2000
-            )
             self._update_tray_icon()
+
+    # ================= 手机离线倒计时确认与离座锁屏关灯 =================
 
     def _on_presence_changed(self, is_present: bool):
         QTimer.singleShot(0, lambda: self.flyout.update_presence(is_present))
         self.timer_mgr.set_presence(is_present)
         self._update_tray_icon()
 
-        auto_light = self.cfg.get("automation", "presence_auto_light", True)
-        if not is_present and auto_light:
+        if is_present:
+            # 手机重新在网，若正处于倒计时中则立即取消
+            if self.is_countdown_active:
+                self.countdown_pill.dismiss()
+                self.is_countdown_active = False
+        else:
+            # 手机不在局域网内，检查是否处于用户手动确认的免打扰期
+            if self.presence.is_snoozing():
+                return
+            if not self.is_countdown_active:
+                self.is_countdown_active = True
+                cd_sec = self.cfg.get("presence", "countdown_seconds", 30)
+                # 弹出底部悬浮交互胶囊条
+                self.countdown_pill.start_countdown(cd_sec)
+                # 发送 Windows 交互式 Toast 气泡
+                self.tray_icon.showMessage(
+                    "工位在座确认",
+                    f"未检测到手机在局域网内。如果你仍在电脑前，请点击此处保持亮灯 ({cd_sec}秒后将自动锁屏关灯)。",
+                    self.app_icon,
+                    cd_sec * 1000
+                )
+
+    def _on_presence_confirmed(self):
+        """用户点击确认在工位：免打扰半小时或一小时后再检测"""
+        self.is_countdown_active = False
+        snooze_min = self.cfg.get("presence", "snooze_duration_minutes", 30)
+        self.presence.snooze(snooze_min)
+        self.flyout.update_presence(True)
+        self.tray_icon.showMessage(
+            "工位状态保持",
+            f"已确认在座，将在 {snooze_min} 分钟后再次检测手机在网状态。",
+            self.app_icon,
+            3000
+        )
+
+    def _on_presence_countdown_timeout(self):
+        """倒计时结束用户未点击：认定用户已离席，自动锁屏并关灯"""
+        self.is_countdown_active = False
+        auto_lock = self.cfg.get("presence", "auto_lock_and_turn_off", True)
+        if auto_lock:
+            # 1. 自动执行 Windows 锁屏 (Win+L)
+            try:
+                ctypes.windll.user32.LockWorkStation()
+            except Exception:
+                pass
+
+            # 2. 熄灭屏幕挂灯
             if self.light.power:
                 self.light.set_power(False)
-                self.tray_icon.showMessage(
-                    "工位状态感知",
-                    "检测到手机已离座，屏幕挂灯已自动熄灭。",
-                    self.app_icon,
-                    2500
-                )
-                self._update_tray_icon()
-        elif is_present and auto_light:
-            if not self.light.power:
-                self.light.set_power(True)
-                self.tray_icon.showMessage(
-                    "欢迎回到工位",
-                    "检测到手机归位，屏幕挂灯已自动点亮。",
-                    self.app_icon,
-                    2500
-                )
-                self._update_tray_icon()
+
+            self.flyout.update_presence(False)
+            self._update_tray_icon()
+
+    def _on_presence_lock_now(self):
+        """用户主动点击倒计时条上的「锁屏关灯」"""
+        self.countdown_pill.dismiss()
+        self._on_presence_countdown_timeout()
+
+    def _on_tray_message_clicked(self):
+        """点击 Windows Toast 气泡：如果当前处于倒计时，直接响应确认"""
+        if self.is_countdown_active:
+            self.countdown_pill.dismiss()
+            self._on_presence_confirmed()
 
     def _on_water_drunk(self):
         self.timer_mgr.drink_water()
-        self.tray_icon.showMessage(
-            "健康打卡",
-            "已记录喝水！久坐专注时长已重置。",
-            self.app_icon,
-            2000
-        )
 
     def _notify_pomo_finished(self):
         self.tray_icon.showMessage(
@@ -488,6 +467,7 @@ class LabDeskApp:
         )
 
     def _quit_app(self):
+        self.countdown_pill.dismiss()
         self.session_monitor.stop()
         self.fullscreen_monitor.stop()
         self.camera_monitor.stop()

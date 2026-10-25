@@ -439,6 +439,21 @@ class ConsoleFlyout(QWidget):
         cp_layout.addWidget(self.in_phone_ip)
         cp_layout.addWidget(self.in_phone_bt)
         cp_layout.addWidget(self.in_away_timeout)
+
+        row_cd = QHBoxLayout()
+        row_cd.setSpacing(6)
+        self.in_countdown_sec = QLineEdit()
+        self.in_countdown_sec.setPlaceholderText("倒计时 (秒, 默认 30)")
+        self.in_snooze_min = QLineEdit()
+        self.in_snooze_min.setPlaceholderText("确认延后 (分, 默认 30)")
+        row_cd.addWidget(self.in_countdown_sec)
+        row_cd.addWidget(self.in_snooze_min)
+        cp_layout.addLayout(row_cd)
+
+        self.cb_auto_lock = QCheckBox("超时未确认自动「锁屏并关灯」")
+        self.cb_auto_lock.setToolTip("离网倒计时结束未点击「我在工位」时，自动锁定 Windows 并关灯")
+        cp_layout.addWidget(self.cb_auto_lock)
+
         c_layout.addWidget(card_p)
 
         scroll.setWidget(content)
@@ -541,6 +556,9 @@ class ConsoleFlyout(QWidget):
         self.in_phone_ip.setText(self.cfg.get("presence", "phone_ip", "192.168.31.50"))
         self.in_phone_bt.setText(self.cfg.get("presence", "phone_bt_name", "iPhone"))
         self.in_away_timeout.setText(str(self.cfg.get("presence", "away_timeout_seconds", 180)))
+        self.in_countdown_sec.setText(str(self.cfg.get("presence", "countdown_seconds", 30)))
+        self.in_snooze_min.setText(str(self.cfg.get("presence", "snooze_duration_minutes", 30)))
+        self.cb_auto_lock.setChecked(self.cfg.get("presence", "auto_lock_and_turn_off", True))
 
         self.in_lamp_ip.setText(self.cfg.get("lightbar", "ip", "192.168.1.237"))
         self.in_lamp_token.setText(self.cfg.get("lightbar", "token", "09b3e686cec1bdb29dd6baa842ded2a0"))
@@ -561,6 +579,9 @@ class ConsoleFlyout(QWidget):
                 "phone_ip": self.in_phone_ip.text().strip(),
                 "phone_bt_name": self.in_phone_bt.text().strip(),
                 "away_timeout_seconds": int(self.in_away_timeout.text().strip() or "180"),
+                "countdown_seconds": int(self.in_countdown_sec.text().strip() or "30"),
+                "snooze_duration_minutes": int(self.in_snooze_min.text().strip() or "30"),
+                "auto_lock_and_turn_off": self.cb_auto_lock.isChecked(),
                 "auto_turn_off_light": self.cb_presence_light.isChecked()
             },
             "lightbar": {
