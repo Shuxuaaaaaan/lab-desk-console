@@ -10,8 +10,8 @@
     "ip": "192.168.1.237",
     "token": "09b3e686cec1bdb29dd6baa842ded2a0",
     "model": "yeelink.light.lamp22",
-    "current_brightness": 85,
-    "current_temp": 5000,
+    "current_brightness": 100,
+    "current_temp": 5499,
     "is_on": true,
     "presets": {
       "work": {
@@ -30,7 +30,9 @@
         "brightness": 15,
         "temp": 2700
       }
-    }
+    },
+    "camera_sync": true,
+    "screen_lock_sync": true
   },
   "server": {
     "host": "192.168.31.100",

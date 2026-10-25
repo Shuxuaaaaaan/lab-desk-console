@@ -32,10 +32,9 @@ def set_autostart(enable: bool):
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, REG_RUN_KEY, 0, winreg.KEY_SET_VALUE) as key:
             if enable:
-                script_path = os.path.abspath(__file__)
-                python_exe = sys.executable
-                pythonw_exe = python_exe.replace("python.exe", "pythonw.exe")
-                cmd = f'"{pythonw_exe}" "{script_path}"'
+                base_dir = os.path.dirname(os.path.abspath(__file__))
+                vbs_path = os.path.join(base_dir, "start_silent.vbs")
+                cmd = f'wscript.exe "{vbs_path}"'
                 winreg.SetValueEx(key, APP_NAME, 0, winreg.REG_SZ, cmd)
             else:
                 try:
