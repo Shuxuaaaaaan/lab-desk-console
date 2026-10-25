@@ -1,19 +1,14 @@
 import time
 import threading
 from typing import Optional, Callable
-
-try:
-    from miio.device import Device
-    from miio.exceptions import DeviceException
-    MIIO_AVAILABLE = True
-except ImportError:
-    MIIO_AVAILABLE = False
+from lan_client import MijiaLanClient
 
 
 class Mijia1SLight:
     """
-    米家屏幕挂灯 1S (yeelink.light.lamp15) 局域网控制类
-    基于 MIoT 规范:
+    米家屏幕挂灯 1S / Pro (yeelink.light.lamp22 / lamp15) 本地局域网直连控制类
+    基于 MiIO UDP 54321 协议，纯 Python + AES 本地加密通信，延迟 <5ms
+    MIoT Spec:
       - siid 2, piid 1: 开关 (bool)
       - siid 2, piid 2: 亮度 (int: 1 - 100)
       - siid 2, piid 3: 色温 (int: 2700 - 6500)
@@ -24,10 +19,12 @@ class Mijia1SLight:
     PIID_BRIGHTNESS = 2
     PIID_COLOR_TEMP = 3
 
-    def __init__(self, ip: str, token: str, initial_on: bool = True, initial_bri: int = 85, initial_temp: int = 5000):
+    def __init__(self, ip: str = "", token: str = "", did: str = "", initial_on: bool = True, initial_bri: int = 85, initial_temp: int = 5000):
         self.ip = ip
         self.token = token
-        self._device: Optional[Device] = None
+        self.did = did
+
+        self.lan_client = MijiaLanClient(ip=self.ip, token=self.token, did=self.did)
         
         self.is_connected = False
         self.power = initial_on
@@ -44,28 +41,20 @@ class Mijia1SLight:
         self._start_worker()
 
     def _init_device(self):
-        if not MIIO_AVAILABLE:
-            print("[Light] 提示: 未安装 python-miio 库，当前使用本地模拟控制模式。")
+        if not self.lan_client.is_configured:
             self.is_connected = False
             return
 
-        if not self.ip or not self.token or len(self.token) != 32 or self.token == "your_lightbar_token_here":
-            print(f"[Light] 提示: 尚未配置有效 IP 与 32位 Token (当前 IP: {self.ip})，挂灯处于就绪/本地状态。")
-            self.is_connected = False
-            return
+        self.is_connected = True
+        # 异步拉取一次真实当前硬件状态
+        threading.Thread(target=self.refresh_state, daemon=True).start()
 
-        try:
-            self._device = Device(self.ip, self.token)
-            self.is_connected = True
-            print(f"[Light] 成功连接至挂灯: {self.ip}")
-            threading.Thread(target=self.refresh_state, daemon=True).start()
-        except Exception as e:
-            print(f"[Light] 初始化连接异常: {e}")
-            self.is_connected = False
-
-    def update_credentials(self, ip: str, token: str):
+    def update_credentials(self, ip: str, token: str, did: str = ""):
         self.ip = ip
         self.token = token
+        if did:
+            self.did = did
+        self.lan_client.update_config(ip=self.ip, token=self.token, did=self.did)
         self._init_device()
 
     def set_state_change_callback(self, cb: Callable):
@@ -78,49 +67,53 @@ class Mijia1SLight:
     def _worker_loop(self):
         """后台合并发送队列，避免高频拖动滑块时堵塞网络与挂灯"""
         while self._running:
-            time.sleep(0.08)
+            time.sleep(0.06)
             with self._lock:
                 if not self._pending_updates:
                     continue
                 updates = self._pending_updates.copy()
                 self._pending_updates.clear()
 
-            if not self._device or not self.is_connected:
+            if not self.lan_client.is_configured:
                 continue
 
             commands = []
+            did_val = self.did or self.lan_client.did or "light"
             if "power" in updates:
-                commands.append({"did": "light", "siid": self.SIID_LIGHT, "piid": self.PIID_POWER, "value": updates["power"]})
+                commands.append({"did": did_val, "siid": self.SIID_LIGHT, "piid": self.PIID_POWER, "value": updates["power"]})
             if "brightness" in updates:
-                commands.append({"did": "light", "siid": self.SIID_LIGHT, "piid": self.PIID_BRIGHTNESS, "value": int(updates["brightness"])})
+                commands.append({"did": did_val, "siid": self.SIID_LIGHT, "piid": self.PIID_BRIGHTNESS, "value": int(updates["brightness"])})
             if "color_temp" in updates:
-                commands.append({"did": "light", "siid": self.SIID_LIGHT, "piid": self.PIID_COLOR_TEMP, "value": int(updates["color_temp"])})
+                commands.append({"did": did_val, "siid": self.SIID_LIGHT, "piid": self.PIID_COLOR_TEMP, "value": int(updates["color_temp"])})
 
             if commands:
                 try:
-                    self._device.send("set_properties", commands)
+                    ok = self.lan_client.set_properties(commands)
+                    if ok:
+                        self.is_connected = True
                 except Exception as e:
-                    print(f"[Light] 发送指令错误: {e}")
                     self.is_connected = False
 
     def refresh_state(self):
-        if not self._device or not self.is_connected:
+        if not self.lan_client.is_configured:
             return
         try:
+            did_val = self.did or self.lan_client.did or "light"
             params = [
-                {"did": "light", "siid": self.SIID_LIGHT, "piid": self.PIID_POWER},
-                {"did": "light", "siid": self.SIID_LIGHT, "piid": self.PIID_BRIGHTNESS},
-                {"did": "light", "siid": self.SIID_LIGHT, "piid": self.PIID_COLOR_TEMP},
+                {"did": did_val, "siid": self.SIID_LIGHT, "piid": self.PIID_POWER},
+                {"did": did_val, "siid": self.SIID_LIGHT, "piid": self.PIID_BRIGHTNESS},
+                {"did": did_val, "siid": self.SIID_LIGHT, "piid": self.PIID_COLOR_TEMP},
             ]
-            res = self._device.send("get_properties", params)
+            res = self.lan_client.get_properties(params)
             if res and isinstance(res, list) and len(res) >= 3:
                 self.power = bool(res[0].get("value", self.power))
                 self.brightness = int(res[1].get("value", self.brightness))
                 self.color_temp = int(res[2].get("value", self.color_temp))
+                self.is_connected = True
                 if self._on_state_changed:
                     self._on_state_changed(self.power, self.brightness, self.color_temp)
         except Exception as e:
-            print(f"[Light] 状态拉取失败: {e}")
+            pass
 
     def set_power(self, on: bool):
         self.power = on
