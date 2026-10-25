@@ -1,7 +1,7 @@
 from PyQt6.QtCore import Qt, pyqtSignal, QPoint, QPropertyAnimation, QEasingCurve
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QLineEdit, QStackedWidget, QFrame, QApplication
+    QLineEdit, QStackedWidget, QFrame, QApplication, QCheckBox, QScrollArea
 )
 from PyQt6.QtGui import QColor
 
@@ -323,9 +323,105 @@ class ConsoleFlyout(QWidget):
         view = QWidget()
         layout = QVBoxLayout(view)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(8)
+        layout.setSpacing(6)
 
-        # 1. 手机在场判定
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFixedHeight(300)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        scroll.setStyleSheet("""
+            QScrollArea { border: none; background: transparent; }
+            QWidget#scroll_content { background: transparent; }
+        """)
+
+        content = QWidget()
+        content.setObjectName("scroll_content")
+        c_layout = QVBoxLayout(content)
+        c_layout.setContentsMargins(0, 0, 4, 0)
+        c_layout.setSpacing(8)
+
+        # 1. 自动化与智能联动
+        card_auto = CardContainer()
+        ca_layout = QVBoxLayout(card_auto)
+        ca_layout.setContentsMargins(10, 8, 10, 8)
+        ca_layout.setSpacing(6)
+
+        lbl_auto_title = QLabel("智能联动与自动化")
+        lbl_auto_title.setStyleSheet("font-size: 11px; font-weight: 600; color: #38bdf8;")
+        ca_layout.addWidget(lbl_auto_title)
+
+        self.cb_screen_lock = QCheckBox("锁屏关灯 / 解锁恢复亮灯")
+        self.cb_screen_lock.setToolTip("Win+L 锁屏或休眠时自动熄灭挂灯，解锁时恢复")
+        ca_layout.addWidget(self.cb_screen_lock)
+
+        row_fs = QHBoxLayout()
+        row_fs.setSpacing(6)
+        self.cb_fullscreen_game = QCheckBox("全屏沉浸自动压暗")
+        self.cb_fullscreen_game.setToolTip("全屏游戏或视频观影时自动降光，退出时恢复")
+        self.in_fullscreen_dim = QLineEdit()
+        self.in_fullscreen_dim.setPlaceholderText("25")
+        self.in_fullscreen_dim.setFixedWidth(36)
+        self.in_fullscreen_dim.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lbl_fs_pct = QLabel("% 亮度")
+        lbl_fs_pct.setStyleSheet("color: #94a3b8; font-size: 10px;")
+        row_fs.addWidget(self.cb_fullscreen_game)
+        row_fs.addStretch()
+        row_fs.addWidget(self.in_fullscreen_dim)
+        row_fs.addWidget(lbl_fs_pct)
+        ca_layout.addLayout(row_fs)
+
+        row_cam = QHBoxLayout()
+        row_cam.setSpacing(6)
+        self.cb_camera_fill = QCheckBox("摄像头会议自动补光")
+        self.cb_camera_fill.setToolTip("微信/腾讯会议/飞书开启摄像头时调至高亮补光，结束恢复")
+        self.in_camera_fill = QLineEdit()
+        self.in_camera_fill.setPlaceholderText("100")
+        self.in_camera_fill.setFixedWidth(36)
+        self.in_camera_fill.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lbl_cam_pct = QLabel("% 亮度")
+        lbl_cam_pct.setStyleSheet("color: #94a3b8; font-size: 10px;")
+        row_cam.addWidget(self.cb_camera_fill)
+        row_cam.addStretch()
+        row_cam.addWidget(self.in_camera_fill)
+        row_cam.addWidget(lbl_cam_pct)
+        ca_layout.addLayout(row_cam)
+
+        self.cb_presence_light = QCheckBox("离座感应熄灯 / 回座亮灯")
+        self.cb_presence_light.setToolTip("手机离座判定超时后自动灭灯，回归时自动点亮")
+        ca_layout.addWidget(self.cb_presence_light)
+
+        c_layout.addWidget(card_auto)
+
+        # 2. 挂灯硬件与提醒偏好
+        card_l = CardContainer()
+        cl_layout = QVBoxLayout(card_l)
+        cl_layout.setContentsMargins(10, 8, 10, 8)
+        cl_layout.setSpacing(6)
+        lbl_l_title = QLabel("挂灯与提醒偏好")
+        lbl_l_title.setStyleSheet("font-size: 11px; font-weight: 600; color: #cbd5e1;")
+        cl_layout.addWidget(lbl_l_title)
+
+        self.in_lamp_ip = QLineEdit()
+        self.in_lamp_ip.setPlaceholderText("挂灯局域网 IP (如 192.168.1.237)")
+        self.in_lamp_token = QLineEdit()
+        self.in_lamp_token.setPlaceholderText("挂灯 32 位 Token")
+
+        row_timer = QHBoxLayout()
+        row_timer.setSpacing(6)
+        self.in_pomo_mins = QLineEdit()
+        self.in_pomo_mins.setPlaceholderText("番茄 (分)")
+        self.in_sed_mins = QLineEdit()
+        self.in_sed_mins.setPlaceholderText("久坐 (分)")
+        row_timer.addWidget(self.in_pomo_mins)
+        row_timer.addWidget(self.in_sed_mins)
+
+        cl_layout.addWidget(self.in_lamp_ip)
+        cl_layout.addWidget(self.in_lamp_token)
+        cl_layout.addLayout(row_timer)
+        c_layout.addWidget(card_l)
+
+        # 3. 手机在座近场判定
         card_p = CardContainer()
         cp_layout = QVBoxLayout(card_p)
         cp_layout.setContentsMargins(10, 8, 10, 8)
@@ -335,39 +431,18 @@ class ConsoleFlyout(QWidget):
         cp_layout.addWidget(lbl_p_title)
 
         self.in_phone_ip = QLineEdit()
-        self.in_phone_ip.setPlaceholderText("手机局域网 IP (如 192.168.1.150)")
+        self.in_phone_ip.setPlaceholderText("手机局域网 IP")
         self.in_phone_bt = QLineEdit()
-        self.in_phone_bt.setPlaceholderText("手机蓝牙名称 (如 iPhone)")
+        self.in_phone_bt.setPlaceholderText("手机蓝牙名称")
         self.in_away_timeout = QLineEdit()
         self.in_away_timeout.setPlaceholderText("离座超时 (秒, 默认 180)")
         cp_layout.addWidget(self.in_phone_ip)
         cp_layout.addWidget(self.in_phone_bt)
         cp_layout.addWidget(self.in_away_timeout)
-        layout.addWidget(card_p)
+        c_layout.addWidget(card_p)
 
-        # 2. 挂灯与提醒
-        card_l = CardContainer()
-        cl_layout = QVBoxLayout(card_l)
-        cl_layout.setContentsMargins(10, 8, 10, 8)
-        cl_layout.setSpacing(6)
-        lbl_l_title = QLabel("挂灯与定时偏好")
-        lbl_l_title.setStyleSheet("font-size: 11px; font-weight: 600; color: #cbd5e1;")
-        cl_layout.addWidget(lbl_l_title)
-
-        self.in_lamp_ip = QLineEdit()
-        self.in_lamp_ip.setPlaceholderText("挂灯局域网 IP")
-        self.in_lamp_token = QLineEdit()
-        self.in_lamp_token.setPlaceholderText("挂灯 32 位 Token")
-        self.in_pomo_mins = QLineEdit()
-        self.in_pomo_mins.setPlaceholderText("番茄时长 (分钟)")
-        self.in_sed_mins = QLineEdit()
-        self.in_sed_mins.setPlaceholderText("久坐提醒 (分钟)")
-
-        cl_layout.addWidget(self.in_lamp_ip)
-        cl_layout.addWidget(self.in_lamp_token)
-        cl_layout.addWidget(self.in_pomo_mins)
-        cl_layout.addWidget(self.in_sed_mins)
-        layout.addWidget(card_l)
+        scroll.setWidget(content)
+        layout.addWidget(scroll)
 
         # 保存并返回
         btn_save = QPushButton("保存配置并返回")
@@ -455,6 +530,14 @@ class ConsoleFlyout(QWidget):
         self.lbl_bri_val.setText(f"{bri}%")
         self.lbl_temp_val.setText(f"{temp}K")
 
+        # 智能联动配置
+        self.cb_screen_lock.setChecked(self.cfg.get("automation", "screen_lock_sync", True))
+        self.cb_fullscreen_game.setChecked(self.cfg.get("automation", "fullscreen_game_sync", True))
+        self.in_fullscreen_dim.setText(str(self.cfg.get("automation", "fullscreen_dim_brightness", 25)))
+        self.cb_camera_fill.setChecked(self.cfg.get("automation", "camera_sync", True))
+        self.in_camera_fill.setText(str(self.cfg.get("automation", "camera_fill_brightness", 100)))
+        self.cb_presence_light.setChecked(self.cfg.get("automation", "presence_auto_light", True))
+
         self.in_phone_ip.setText(self.cfg.get("presence", "phone_ip", "192.168.31.50"))
         self.in_phone_bt.setText(self.cfg.get("presence", "phone_bt_name", "iPhone"))
         self.in_away_timeout.setText(str(self.cfg.get("presence", "away_timeout_seconds", 180)))
@@ -466,10 +549,19 @@ class ConsoleFlyout(QWidget):
 
     def _save_and_return(self):
         data = {
+            "automation": {
+                "screen_lock_sync": self.cb_screen_lock.isChecked(),
+                "fullscreen_game_sync": self.cb_fullscreen_game.isChecked(),
+                "fullscreen_dim_brightness": int(self.in_fullscreen_dim.text().strip() or "25"),
+                "camera_sync": self.cb_camera_fill.isChecked(),
+                "camera_fill_brightness": int(self.in_camera_fill.text().strip() or "100"),
+                "presence_auto_light": self.cb_presence_light.isChecked()
+            },
             "presence": {
                 "phone_ip": self.in_phone_ip.text().strip(),
                 "phone_bt_name": self.in_phone_bt.text().strip(),
-                "away_timeout_seconds": int(self.in_away_timeout.text().strip() or "180")
+                "away_timeout_seconds": int(self.in_away_timeout.text().strip() or "180"),
+                "auto_turn_off_light": self.cb_presence_light.isChecked()
             },
             "lightbar": {
                 "ip": self.in_lamp_ip.text().strip(),

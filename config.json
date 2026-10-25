@@ -31,20 +31,18 @@
         "brightness": 15,
         "temp": 2700
       }
-    },
-    "camera_sync": true,
-    "screen_lock_sync": true
+    }
   },
-  "server": {
-    "host": "",
-    "port": 22,
-    "username": "shuxuan",
-    "key_path": "",
-    "password": "",
-    "check_interval_seconds": 10
+  "automation": {
+    "screen_lock_sync": true,
+    "fullscreen_game_sync": true,
+    "camera_sync": true,
+    "presence_auto_light": true,
+    "fullscreen_dim_brightness": 25,
+    "camera_fill_brightness": 100
   },
   "bluetooth": {
-    "check_interval_seconds": 30,
+    "check_interval_seconds": 300,
     "low_battery_threshold": 20
   },
   "timer": {

@@ -5,7 +5,6 @@ import ctypes
 import winreg
 
 # 1. 显式设置 Windows 原生 AppUserModelID
-# Windows 通知中心将据此匹配「工位中控台」快捷方式，彻底避免标题显示为「Python」
 APP_ID = "Shuxuan.LabDeskConsole.App"
 try:
     ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)
@@ -23,6 +22,7 @@ from presence_detector import PresenceDetector
 from timer_manager import TimerManager
 from ui_console import ConsoleFlyout
 from register_shortcut import register_app_shortcut
+from monitors_automation import WindowsSessionMonitor, FullscreenMonitor, CameraMonitor
 
 APP_NAME = "LabDeskConsole"
 REG_RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
@@ -57,10 +57,7 @@ def set_autostart(enable: bool):
 
 
 def create_tray_icon(is_present: bool = True, light_on: bool = True) -> QIcon:
-    """
-    动态生成具有工位在线/挂灯状态的高清矢量托盘图标 (64x64 超采样抗锯齿)
-    适配 Windows 11/10 深色/浅色任务栏，无毛刺与锯齿
-    """
+    """动态生成具有工位在线/挂灯状态的高清矢量托盘图标 (64x64 超采样抗锯齿)"""
     size = 64
     pixmap = QPixmap(size, size)
     pixmap.fill(Qt.GlobalColor.transparent)
@@ -81,9 +78,8 @@ def create_tray_icon(is_present: bool = True, light_on: bool = True) -> QIcon:
         cone_path.closeSubpath()
         p.fillPath(cone_path, QBrush(QColor(245, 158, 11, 45)))
 
-    # 2. 显示器屏幕 (Monitor Screen) - 舒展现代宽屏比例
+    # 2. 显示器屏幕 (Monitor Screen)
     screen_rect = QRectF(8 * scale, 18 * scale, 48 * scale, 34 * scale)
-    # 屏幕外边框与深色屏幕底色 (确保浅色任务栏也能清晰呈现轮廓)
     p.setPen(QPen(QColor("#94a3b8"), 2.2 * scale))
     p.setBrush(QBrush(QColor("#0f172a")))
     p.drawRoundedRect(screen_rect, 5 * scale, 5 * scale)
@@ -95,38 +91,33 @@ def create_tray_icon(is_present: bool = True, light_on: bool = True) -> QIcon:
     p.drawRoundedRect(stand_rect, 1.2 * scale, 1.2 * scale)
     p.drawRect(QRectF(29 * scale, 52 * scale, 6 * scale, 2.5 * scale))
 
-    # 3. 屏幕挂灯本体 (Screen Light Bar) - 贴合在屏幕顶部边缘
-    # 挂架夹扣
+    # 3. 屏幕挂灯本体 (Screen Light Bar)
     p.setBrush(QBrush(QColor("#475569")))
     p.drawRoundedRect(QRectF(28 * scale, 12 * scale, 8 * scale, 8 * scale), 2 * scale, 2 * scale)
 
-    # 挂灯横杆 (Bar)
     bar_rect = QRectF(6 * scale, 10 * scale, 52 * scale, 6.5 * scale)
     if light_on:
-        # 发光外壳与暖金外光晕
         p.setBrush(QBrush(QColor("#f59e0b")))
         p.setPen(QPen(QColor("#d97706"), 0.8 * scale))
         p.drawRoundedRect(bar_rect, 3.25 * scale, 3.25 * scale)
 
-        # 灯芯高亮条 (暖白核心光源)
         p.setBrush(QBrush(QColor("#ffffff")))
         p.setPen(Qt.PenStyle.NoPen)
         p.drawRoundedRect(QRectF(9 * scale, 11.5 * scale, 46 * scale, 3.5 * scale), 1.75 * scale, 1.75 * scale)
     else:
-        # 关灯时深钛灰质感
         p.setBrush(QBrush(QColor("#475569")))
         p.setPen(QPen(QColor("#334155"), 0.8 * scale))
         p.drawRoundedRect(bar_rect, 3.25 * scale, 3.25 * scale)
 
-    # 4. 右下角工位感知指示徽标 (In-seat Status Badge)
+    # 4. 右下角工位感知指示徽标
     dot_center = QPointF(51 * scale, 48 * scale)
     dot_radius = 6.5 * scale
 
     p.setPen(QPen(QColor("#0f172a"), 2.2 * scale))
     if is_present:
-        p.setBrush(QBrush(QColor("#10b981")))  # 翡翠绿 在位
+        p.setBrush(QBrush(QColor("#10b981")))
     else:
-        p.setBrush(QBrush(QColor("#64748b")))  # 莫兰迪灰 离座
+        p.setBrush(QBrush(QColor("#64748b")))
     p.drawEllipse(dot_center, dot_radius, dot_radius)
 
     p.end()
@@ -139,10 +130,10 @@ class LabDeskApp:
         config_path = os.path.join(base_dir, "config.json")
         self.cfg = ConfigManager(config_path)
 
-        # 确保 Windows 开始菜单快捷方式就绪，使通知标题精准显示「工位中控台」
+        # 确保快捷方式就绪
         register_app_shortcut()
 
-        # 加载定制高清应用图标 (用于通知消息卡片、窗口图标)
+        # 加载定制高清应用图标
         self.ico_path = os.path.join(base_dir, "app_icon.ico")
         self.png_path = os.path.join(base_dir, "app_icon.png")
         self.app_icon = QIcon(self.ico_path)
@@ -168,10 +159,30 @@ class LabDeskApp:
             away_timeout=self.cfg.get("presence", "away_timeout_seconds", 180)
         )
 
-        # 原生 Qt 定时器驱动，1秒精准刷新，0延迟，0% CPU
         self.timer_mgr = TimerManager(
             pomodoro_minutes=self.cfg.get("timer", "pomodoro_minutes", 25),
             sedentary_minutes=self.cfg.get("timer", "sedentary_reminder_minutes", 50)
+        )
+
+        # 状态备份（用于联动恢复）
+        self.was_on_before_lock = self.light.power
+        self.brightness_before_lock = self.light.brightness
+        self.pre_game_brightness = None
+        self.pre_camera_was_on = False
+        self.pre_camera_brightness = None
+
+        # 智能联动监控服务 (锁屏/全屏/摄像头)
+        self.session_monitor = WindowsSessionMonitor(
+            on_lock=self._on_screen_lock,
+            on_unlock=self._on_screen_unlock
+        )
+        self.fullscreen_monitor = FullscreenMonitor(
+            on_enter_fullscreen=self._on_fullscreen_enter,
+            on_exit_fullscreen=self._on_fullscreen_exit
+        )
+        self.camera_monitor = CameraMonitor(
+            on_camera_on=self._on_camera_activated,
+            on_camera_off=self._on_camera_deactivated
         )
 
         # 悬浮中控台
@@ -193,6 +204,9 @@ class LabDeskApp:
         self.bt_monitor.start()
         self.presence.start()
         self.timer_mgr.start()
+        self.session_monitor.start()
+        self.fullscreen_monitor.start()
+        self.camera_monitor.start()
 
         # 回收初始化内存
         gc.collect()
@@ -306,13 +320,103 @@ class LabDeskApp:
         if hasattr(self, "act_power"):
             self.act_power.setText("关灯" if self.light.power else "开灯")
 
+    # ================= 智能自动化联动核心 =================
+
+    def _on_screen_lock(self):
+        """Win+L 锁屏或系统休眠"""
+        self.fullscreen_monitor.set_locked(True)
+        if self.cfg.get("automation", "screen_lock_sync", True):
+            self.was_on_before_lock = self.light.power
+            self.brightness_before_lock = self.light.brightness
+            if self.light.power:
+                self.light.set_power(False)
+                self._update_tray_icon()
+
+    def _on_screen_unlock(self):
+        """系统解锁或睡眠唤醒"""
+        self.fullscreen_monitor.set_locked(False)
+        if self.cfg.get("automation", "screen_lock_sync", True):
+            if getattr(self, "was_on_before_lock", True):
+                self.light.set_power(True)
+                if hasattr(self, "brightness_before_lock") and self.brightness_before_lock is not None:
+                    self.light.set_brightness(self.brightness_before_lock)
+                self._update_tray_icon()
+
+    def _on_fullscreen_enter(self):
+        """全屏游戏或观影沉浸模式"""
+        if self.fullscreen_monitor.is_session_locked:
+            return
+        if not self.cfg.get("automation", "fullscreen_game_sync", True):
+            return
+        if self.camera_monitor.is_camera_active:
+            return
+        # 原本就是关灯状态时，绝不擅自开灯
+        if not self.light.power:
+            return
+
+        self.pre_game_brightness = self.light.brightness
+        dim_val = self.cfg.get("automation", "fullscreen_dim_brightness", 25)
+        self.light.set_brightness(dim_val)
+        self.tray_icon.showMessage(
+            "全屏沉浸模式",
+            f"检测到全屏应用，挂灯已自动压暗至 {dim_val}%。",
+            self.app_icon,
+            2500
+        )
+
+    def _on_fullscreen_exit(self):
+        """退出全屏状态"""
+        if self.cfg.get("automation", "fullscreen_game_sync", True) and hasattr(self, "pre_game_brightness") and self.pre_game_brightness is not None:
+            if self.light.power:
+                self.light.set_brightness(self.pre_game_brightness)
+                self.tray_icon.showMessage(
+                    "退出沉浸模式",
+                    f"已恢复全屏前亮度 ({self.pre_game_brightness}%)。",
+                    self.app_icon,
+                    2000
+                )
+            self.pre_game_brightness = None
+
+    def _on_camera_activated(self):
+        """检测到摄像头开启（视频会议/通话）"""
+        if self.cfg.get("automation", "camera_sync", True):
+            self.pre_camera_was_on = self.light.power
+            self.pre_camera_brightness = self.light.brightness
+            fill_val = self.cfg.get("automation", "camera_fill_brightness", 100)
+            if not self.light.power:
+                self.light.set_power(True)
+            self.light.set_brightness(fill_val)
+            self.tray_icon.showMessage(
+                "视频会议补光",
+                f"检测到摄像头已启动，挂灯已自动切换为 {fill_val}% 补光。",
+                self.app_icon,
+                2500
+            )
+            self._update_tray_icon()
+
+    def _on_camera_deactivated(self):
+        """摄像头关闭"""
+        if self.cfg.get("automation", "camera_sync", True) and hasattr(self, "pre_camera_brightness") and self.pre_camera_brightness is not None:
+            if not getattr(self, "pre_camera_was_on", True):
+                self.light.set_power(False)
+            else:
+                self.light.set_brightness(self.pre_camera_brightness)
+            self.pre_camera_brightness = None
+            self.tray_icon.showMessage(
+                "退出会议补光",
+                "摄像头已关闭，挂灯已恢复日常照明。",
+                self.app_icon,
+                2000
+            )
+            self._update_tray_icon()
+
     def _on_presence_changed(self, is_present: bool):
         QTimer.singleShot(0, lambda: self.flyout.update_presence(is_present))
         self.timer_mgr.set_presence(is_present)
         self._update_tray_icon()
 
-        auto_off = self.cfg.get("presence", "auto_turn_off_light", True)
-        if not is_present and auto_off:
+        auto_light = self.cfg.get("automation", "presence_auto_light", True)
+        if not is_present and auto_light:
             if self.light.power:
                 self.light.set_power(False)
                 self.tray_icon.showMessage(
@@ -321,9 +425,17 @@ class LabDeskApp:
                     self.app_icon,
                     2500
                 )
-        elif is_present and auto_off:
+                self._update_tray_icon()
+        elif is_present and auto_light:
             if not self.light.power:
                 self.light.set_power(True)
+                self.tray_icon.showMessage(
+                    "欢迎回到工位",
+                    "检测到手机归位，屏幕挂灯已自动点亮。",
+                    self.app_icon,
+                    2500
+                )
+                self._update_tray_icon()
 
     def _on_water_drunk(self):
         self.timer_mgr.drink_water()
@@ -343,7 +455,6 @@ class LabDeskApp:
         )
 
     def _notify_sedentary(self):
-        # 采用高质感应用图标呈现温柔提醒，绝不使用惊悚的黄色警报三角
         self.tray_icon.showMessage(
             "久坐关怀提醒",
             "你已连续在工位专注工作 50 分钟，喝口水、放松一下双眼吧！",
@@ -371,12 +482,15 @@ class LabDeskApp:
         )
         self.tray_icon.showMessage(
             "设置中心",
-            "中控台配置已保存并立即生效！",
+            "中控台联动与配置已保存并立即生效！",
             self.app_icon,
             2000
         )
 
     def _quit_app(self):
+        self.session_monitor.stop()
+        self.fullscreen_monitor.stop()
+        self.camera_monitor.stop()
         self.bt_monitor.stop()
         self.presence.stop()
         self.timer_mgr.stop()

@@ -84,6 +84,43 @@ QPushButton.sub-btn:hover {
     background-color: rgba(255, 255, 255, 0.12);
     color: #f1f5f9;
 }
+
+/* 复选框美化 */
+QCheckBox {
+    color: #e2e8f0;
+    font-size: 11px;
+    spacing: 7px;
+}
+QCheckBox::indicator {
+    width: 15px;
+    height: 15px;
+    border-radius: 4px;
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    background: rgba(255, 255, 255, 0.05);
+}
+QCheckBox::indicator:hover {
+    border-color: #38bdf8;
+    background: rgba(56, 189, 248, 0.1);
+}
+QCheckBox::indicator:checked {
+    border: 4px solid #2563eb;
+    background: #ffffff;
+}
+
+/* 滚动条美化 */
+QScrollBar:vertical {
+    background: transparent;
+    width: 5px;
+    margin: 0px;
+}
+QScrollBar::handle:vertical {
+    background: rgba(255, 255, 255, 0.2);
+    border-radius: 2px;
+    min-height: 20px;
+}
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
+    height: 0px;
+}
 """
 
 
