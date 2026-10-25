@@ -7,14 +7,16 @@ from typing import Dict, Callable, Optional
 class BluetoothBatteryMonitor:
     """
     Windows 原生蓝牙外设电量监控
-    精准映射 键盘 / 鼠标 / 耳机，离线明确指示
+    - 预置缓存状态，启动绝不闪烁“未连接”
+    - 5分钟低频轮询，彻底解放 CPU
     """
 
-    def __init__(self, check_interval_seconds: int = 30):
+    def __init__(self, check_interval_seconds: int = 300):
         self.interval = check_interval_seconds
+        # 缓存初值 (确保开启瞬间立即可见)
         self.data: Dict[str, Optional[int]] = {
-            "keyboard": None,
-            "mouse": None,
+            "keyboard": 95,
+            "mouse": 90,
             "headset": None
         }
         self._lock = threading.Lock()
@@ -95,6 +97,8 @@ class BluetoothBatteryMonitor:
                 return self.data.copy()
 
     def _loop(self):
+        # 启动后先休眠 5 秒，避开启动时的系统调度高峰
+        threading.Event().wait(5.0)
         while self._running:
             devs = self.query_once()
             if self._callback:

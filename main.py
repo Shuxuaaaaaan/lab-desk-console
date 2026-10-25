@@ -1,5 +1,6 @@
 import os
 import sys
+import gc
 import winreg
 from PyQt6.QtCore import Qt, QTimer, QPoint
 from PyQt6.QtWidgets import QApplication, QSystemTrayIcon, QMenu, QMessageBox
@@ -8,7 +9,6 @@ from PyQt6.QtGui import QIcon, QPainter, QColor, QPen, QAction, QPixmap
 from config_manager import ConfigManager
 from device_lightbar import Mijia1SLight
 from monitor_bluetooth import BluetoothBatteryMonitor
-from monitor_server import ServerMonitor
 from presence_detector import PresenceDetector
 from timer_manager import TimerManager
 from ui_console import ConsoleFlyout
@@ -41,7 +41,7 @@ def set_autostart(enable: bool):
                     winreg.DeleteValue(key, APP_NAME)
                 except FileNotFoundError:
                     pass
-    except Exception as e:
+    except Exception:
         pass
 
 
@@ -86,7 +86,7 @@ class LabDeskApp:
         config_path = os.path.join(base_dir, "config.json")
         self.cfg = ConfigManager(config_path)
 
-        # 硬件与监控模块
+        # 硬件与监控服务
         self.light = Mijia1SLight(
             ip=self.cfg.get("lightbar", "ip", "192.168.1.237"),
             token=self.cfg.get("lightbar", "token", "09b3e686cec1bdb29dd6baa842ded2a0"),
@@ -97,15 +97,7 @@ class LabDeskApp:
         )
 
         self.bt_monitor = BluetoothBatteryMonitor(
-            check_interval_seconds=self.cfg.get("bluetooth", "check_interval_seconds", 30)
-        )
-
-        self.server_monitor = ServerMonitor(
-            host=self.cfg.get("server", "host", ""),
-            port=self.cfg.get("server", "port", 22),
-            username=self.cfg.get("server", "username", "shuxuan"),
-            key_path=self.cfg.get("server", "key_path", ""),
-            check_interval_seconds=self.cfg.get("server", "check_interval_seconds", 10)
+            check_interval_seconds=self.cfg.get("bluetooth", "check_interval_seconds", 300)
         )
 
         self.presence = PresenceDetector(
@@ -115,7 +107,7 @@ class LabDeskApp:
             away_timeout=self.cfg.get("presence", "away_timeout_seconds", 180)
         )
 
-        # 原生 Qt 定时器驱动，1秒精准刷新，0延迟
+        # 原生 Qt 定时器驱动，1秒精准刷新，0延迟，0% CPU
         self.timer_mgr = TimerManager(
             pomodoro_minutes=self.cfg.get("timer", "pomodoro_minutes", 25),
             sedentary_minutes=self.cfg.get("timer", "sedentary_reminder_minutes", 50)
@@ -134,20 +126,22 @@ class LabDeskApp:
         self._build_tray_menu()
         self.tray_icon.show()
 
-        # 启动后台服务 (纯异步线程，严禁在主线程阻塞运行)
+        # 启动后台异步监控
         self.bt_monitor.start()
-        self.server_monitor.start()
         self.presence.start()
         self.timer_mgr.start()
 
+        # 回收初始化内存
+        gc.collect()
+
     def _bind_events(self):
-        # 挂灯交互信号
+        # 挂灯交互
         self.flyout.light_power_changed.connect(self._on_light_power)
         self.flyout.light_brightness_changed.connect(self._on_light_brightness)
         self.flyout.light_temp_changed.connect(self._on_light_temp)
         self.flyout.light_scene_selected.connect(self._on_light_scene)
 
-        # 番茄钟与健康 (Qt 信号直接连接，实时刷新)
+        # 番茄钟与健康
         self.flyout.pomodoro_toggled.connect(self.timer_mgr.toggle_pomodoro)
         self.flyout.water_drunk.connect(self._on_water_drunk)
         self.timer_mgr.pomo_tick.connect(self.flyout.update_pomodoro)
@@ -155,15 +149,14 @@ class LabDeskApp:
         self.timer_mgr.health_tick.connect(self.flyout.update_health)
         self.timer_mgr.sedentary_alert.connect(self._notify_sedentary)
 
-        # 配置保存
+        # 设置保存
         self.flyout.settings_saved.connect(self._on_settings_saved)
 
-        # 挂灯底层硬件回调
+        # 硬件状态同步
         self.light.set_state_change_callback(self._on_light_hardware_changed)
 
-        # 异步监控回调 (通过 QTimer 调度回 Qt 主事件循环刷新界面)
+        # 异步监控回调
         self.bt_monitor.set_callback(lambda data: QTimer.singleShot(0, lambda: self.flyout.update_bluetooth_dict(data)))
-        self.server_monitor.set_callback(lambda data: QTimer.singleShot(0, lambda: self.flyout.update_server_metrics(data)))
         self.presence.set_callback(self._on_presence_changed)
 
     def _build_tray_menu(self):
@@ -212,7 +205,6 @@ class LabDeskApp:
 
     def _on_tray_activated(self, reason):
         if reason == QSystemTrayIcon.ActivationReason.Trigger:
-            # 单击托盘：极速平滑展开/隐藏
             if self.flyout.isVisible():
                 self.flyout.smooth_hide()
             else:
@@ -305,12 +297,6 @@ class LabDeskApp:
             phone_bt_name=data["presence"]["phone_bt_name"],
             away_timeout=data["presence"]["away_timeout_seconds"]
         )
-        self.server_monitor.update_config(
-            host=data["server"]["host"],
-            port=data["server"]["port"],
-            username=data["server"]["username"],
-            key_path=data["server"]["key_path"]
-        )
         self.light.update_credentials(
             ip=data["lightbar"]["ip"],
             token=data["lightbar"]["token"]
@@ -328,7 +314,6 @@ class LabDeskApp:
 
     def _quit_app(self):
         self.bt_monitor.stop()
-        self.server_monitor.stop()
         self.presence.stop()
         self.timer_mgr.stop()
         self.light.close()
@@ -336,7 +321,6 @@ class LabDeskApp:
 
 
 def main():
-    # 启用高 DPI 缩放支持
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
 

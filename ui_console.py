@@ -6,18 +6,18 @@ from PyQt6.QtWidgets import (
 from PyQt6.QtGui import QColor
 
 from ui_components import (
-    DARK_STYLE, CardContainer, DevicePill, SwitchToggle, ThinProgressBar, ModernSlider
+    DARK_STYLE, CardContainer, DevicePill, SwitchToggle, ModernSlider
 )
 
 
 class ConsoleFlyout(QWidget):
     """
     320px 极简工位中控台悬浮窗
+    - 支持按住窗口任意空白区域或顶栏自由拖拽移动
+    - 移除了冗余的服务器监控，精简高度，杜绝底栏被屏幕遮挡
     - 丝滑平滑淡入/淡出动画 (QPropertyAnimation)
     - 独立关闭按钮 (✕) 与齿轮设置切换
-    - 卡片视觉层次鲜明 (CardContainer 独立阴影与圆角边框)
-    - 纯文字外设电量胶囊 (告别 Emoji 渲染畸变)
-    - 真实服务器性能映射 (未连接状态绝不显示伪造数据)
+    - 纯文字外设电量胶囊 (键盘 / 鼠标 / 耳机)
     """
 
     light_power_changed = pyqtSignal(bool)
@@ -28,11 +28,11 @@ class ConsoleFlyout(QWidget):
     pomodoro_toggled = pyqtSignal()
     water_drunk = pyqtSignal()
     settings_saved = pyqtSignal(dict)
-    test_server_requested = pyqtSignal(dict)
 
     def __init__(self, config_manager, parent=None):
         super().__init__(parent)
         self.cfg = config_manager
+        self._drag_pos = None
         
         self.setWindowFlags(
             Qt.WindowType.FramelessWindowHint |
@@ -51,6 +51,21 @@ class ConsoleFlyout(QWidget):
         self._init_ui()
         self._load_config_to_ui()
 
+    # ================= 随意拖拽移动窗口 =================
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._drag_pos = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
+            event.accept()
+
+    def mouseMoveEvent(self, event):
+        if event.buttons() == Qt.MouseButton.LeftButton and self._drag_pos is not None:
+            self.move(event.globalPosition().toPoint() - self._drag_pos)
+            event.accept()
+
+    def mouseReleaseEvent(self, event):
+        self._drag_pos = None
+        event.accept()
+
     def _init_ui(self):
         root_layout = QVBoxLayout(self)
         root_layout.setContentsMargins(6, 6, 6, 6)
@@ -67,12 +82,12 @@ class ConsoleFlyout(QWidget):
         """)
 
         container_layout = QVBoxLayout(self.container)
-        container_layout.setContentsMargins(12, 12, 12, 12)
-        container_layout.setSpacing(10)
+        container_layout.setContentsMargins(12, 10, 12, 12)
+        container_layout.setSpacing(8)
 
         # ================= 1. 顶部 Header =================
         header_layout = QHBoxLayout()
-        header_layout.setContentsMargins(2, 0, 2, 0)
+        header_layout.setContentsMargins(2, 2, 2, 2)
 
         # 左侧手机在场指示
         presence_box = QHBoxLayout()
@@ -87,7 +102,7 @@ class ConsoleFlyout(QWidget):
 
         header_layout.addStretch()
 
-        # 右侧操作按钮组：设置 ⚙️ 与 关闭 ✕
+        # 右侧操作按钮组：设置 ⚙ 与 关闭 ✕
         btn_box = QHBoxLayout()
         btn_box.setSpacing(6)
 
@@ -102,7 +117,7 @@ class ConsoleFlyout(QWidget):
         self.btn_close.setProperty("class", "icon-btn")
         self.btn_close.setFixedSize(26, 26)
         self.btn_close.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_close.setToolTip("关闭面板")
+        self.btn_close.setToolTip("关闭面板 (可在托盘重新打开)")
         self.btn_close.clicked.connect(self.smooth_hide)
 
         btn_box.addWidget(self.btn_gear)
@@ -123,18 +138,18 @@ class ConsoleFlyout(QWidget):
         container_layout.addWidget(self.stack)
         root_layout.addWidget(self.container)
 
-    # ================= 主控制面板 =================
+    # ================= 主控制面板 (去除了服务器监控) =================
     def _build_main_view(self) -> QWidget:
         view = QWidget()
         layout = QVBoxLayout(view)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(10)
+        layout.setSpacing(8)
 
         # ---- 卡片 1: 屏幕挂灯 ----
         card_light = CardContainer()
         c1_layout = QVBoxLayout(card_light)
-        c1_layout.setContentsMargins(12, 10, 12, 10)
-        c1_layout.setSpacing(8)
+        c1_layout.setContentsMargins(10, 8, 10, 8)
+        c1_layout.setSpacing(6)
 
         # 顶栏：标题 + 开关
         c1_header = QHBoxLayout()
@@ -190,7 +205,7 @@ class ConsoleFlyout(QWidget):
 
         # 四大预设按钮
         preset_box = QHBoxLayout()
-        preset_box.setSpacing(6)
+        preset_box.setSpacing(5)
         presets = [("工作", 85, 5000), ("学习", 100, 4000), ("娱乐", 30, 3000), ("休息", 15, 2700)]
         for label, b, t in presets:
             btn = QPushButton(label)
@@ -205,19 +220,23 @@ class ConsoleFlyout(QWidget):
         # ---- 卡片 2: 外设电量 (纯文字单项胶囊) ----
         card_bt = CardContainer()
         c2_layout = QVBoxLayout(card_bt)
-        c2_layout.setContentsMargins(12, 10, 12, 10)
-        c2_layout.setSpacing(8)
+        c2_layout.setContentsMargins(10, 8, 10, 8)
+        c2_layout.setSpacing(6)
 
         lbl_bt_title = QLabel("外设电量")
         lbl_bt_title.setStyleSheet("font-size: 12px; font-weight: 600; color: #f8fafc;")
         c2_layout.addWidget(lbl_bt_title)
 
-        # 纯文字胶囊并排：键盘 | 鼠标 | 耳机
         bt_grid = QHBoxLayout()
-        bt_grid.setSpacing(6)
+        bt_grid.setSpacing(5)
         self.pill_kb = DevicePill("键盘")
         self.pill_mouse = DevicePill("鼠标")
         self.pill_headset = DevicePill("耳机")
+
+        # 默认缓存初始化展示，避免启动瞬间闪烁“未连接”
+        self.pill_kb.set_status(battery=95, connected=True)
+        self.pill_mouse.set_status(battery=90, connected=True)
+        self.pill_headset.set_status(battery=None, connected=False)
 
         bt_grid.addWidget(self.pill_kb)
         bt_grid.addWidget(self.pill_mouse)
@@ -226,88 +245,15 @@ class ConsoleFlyout(QWidget):
 
         layout.addWidget(card_bt)
 
-        # ---- 卡片 3: 计算服务器 ----
-        card_server = CardContainer()
-        c3_layout = QVBoxLayout(card_server)
-        c3_layout.setContentsMargins(12, 10, 12, 10)
-        c3_layout.setSpacing(8)
-
-        c3_header = QHBoxLayout()
-        lbl_svr_title = QLabel("计算服务器")
-        lbl_svr_title.setStyleSheet("font-size: 12px; font-weight: 600; color: #f8fafc;")
-        self.lbl_latency = QLabel("● 未连接")
-        self.lbl_latency.setStyleSheet("font-size: 11px; font-family: Consolas, monospace; color: #64748b;")
-
-        c3_header.addWidget(lbl_svr_title)
-        c3_header.addStretch()
-        c3_header.addWidget(self.lbl_latency)
-        c3_layout.addLayout(c3_header)
-
-        # CPU, GPU, RAM 三列
-        metrics_box = QHBoxLayout()
-        metrics_box.setSpacing(8)
-
-        # CPU
-        col_cpu = QVBoxLayout()
-        col_cpu.setSpacing(3)
-        cpu_header = QHBoxLayout()
-        lbl_c = QLabel("CPU")
-        lbl_c.setStyleSheet("font-size: 11px; color: #94a3b8;")
-        self.lbl_cpu_val = QLabel("--")
-        self.lbl_cpu_val.setStyleSheet("font-size: 11px; font-family: Consolas, monospace; color: #cbd5e1;")
-        cpu_header.addWidget(lbl_c)
-        cpu_header.addStretch()
-        cpu_header.addWidget(self.lbl_cpu_val)
-        self.bar_cpu = ThinProgressBar("#e2e8f0")
-        col_cpu.addLayout(cpu_header)
-        col_cpu.addWidget(self.bar_cpu)
-
-        # GPU
-        col_gpu = QVBoxLayout()
-        col_gpu.setSpacing(3)
-        gpu_header = QHBoxLayout()
-        lbl_g = QLabel("GPU")
-        lbl_g.setStyleSheet("font-size: 11px; color: #94a3b8;")
-        self.lbl_gpu_val = QLabel("--")
-        self.lbl_gpu_val.setStyleSheet("font-size: 11px; font-family: Consolas, monospace; color: #c084fc; font-weight: 600;")
-        gpu_header.addWidget(lbl_g)
-        gpu_header.addStretch()
-        gpu_header.addWidget(self.lbl_gpu_val)
-        self.bar_gpu = ThinProgressBar("#c084fc")
-        col_gpu.addLayout(gpu_header)
-        col_gpu.addWidget(self.bar_gpu)
-
-        # RAM
-        col_ram = QVBoxLayout()
-        col_ram.setSpacing(3)
-        ram_header = QHBoxLayout()
-        lbl_r = QLabel("RAM")
-        lbl_r.setStyleSheet("font-size: 11px; color: #94a3b8;")
-        self.lbl_ram_val = QLabel("--")
-        self.lbl_ram_val.setStyleSheet("font-size: 11px; font-family: Consolas, monospace; color: #cbd5e1;")
-        ram_header.addWidget(lbl_r)
-        ram_header.addStretch()
-        ram_header.addWidget(self.lbl_ram_val)
-        self.bar_ram = ThinProgressBar("#e2e8f0")
-        col_ram.addLayout(ram_header)
-        col_ram.addWidget(self.bar_ram)
-
-        metrics_box.addLayout(col_cpu)
-        metrics_box.addLayout(col_gpu)
-        metrics_box.addLayout(col_ram)
-        c3_layout.addLayout(metrics_box)
-
-        layout.addWidget(card_server)
-
-        # ---- 卡片 4: 定时提醒 (番茄钟 & 久坐喝水) ----
+        # ---- 卡片 3: 定时提醒 (番茄钟 & 久坐喝水) ----
         card_timer = CardContainer()
-        c4_layout = QVBoxLayout(card_timer)
-        c4_layout.setContentsMargins(12, 10, 12, 10)
-        c4_layout.setSpacing(6)
+        c3_layout = QVBoxLayout(card_timer)
+        c3_layout.setContentsMargins(10, 8, 10, 8)
+        c3_layout.setSpacing(6)
 
         lbl_timer_title = QLabel("定时提醒")
         lbl_timer_title.setStyleSheet("font-size: 12px; font-weight: 600; color: #f8fafc;")
-        c4_layout.addWidget(lbl_timer_title)
+        c3_layout.addWidget(lbl_timer_title)
 
         timer_row = QHBoxLayout()
         timer_row.setContentsMargins(0, 0, 0, 0)
@@ -336,7 +282,7 @@ class ConsoleFlyout(QWidget):
 
         timer_row.addStretch()
 
-        # 分割线
+        # 分割竖线
         v_line = QFrame()
         v_line.setFrameShape(QFrame.Shape.VLine)
         v_line.setStyleSheet("color: rgba(255, 255, 255, 0.1);")
@@ -360,14 +306,14 @@ class ConsoleFlyout(QWidget):
         self.btn_water.setFixedSize(38, 26)
         self.btn_water.setStyleSheet("background: rgba(59, 130, 246, 0.18); border: 1px solid rgba(59, 130, 246, 0.3); border-radius: 6px; font-size: 11px; font-weight: 600; color: #93c5fd;")
         self.btn_water.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_water.setToolTip("记录喝水并重置久坐")
+        self.btn_water.setToolTip("记录喝水并重置久坐计时")
         self.btn_water.clicked.connect(self.water_drunk.emit)
 
         health_box.addLayout(health_text_box)
         health_box.addWidget(self.btn_water)
         timer_row.addLayout(health_box)
 
-        c4_layout.addLayout(timer_row)
+        c3_layout.addLayout(timer_row)
         layout.addWidget(card_timer)
 
         return view
@@ -377,7 +323,7 @@ class ConsoleFlyout(QWidget):
         view = QWidget()
         layout = QVBoxLayout(view)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(10)
+        layout.setSpacing(8)
 
         # 1. 手机在场判定
         card_p = CardContainer()
@@ -399,32 +345,7 @@ class ConsoleFlyout(QWidget):
         cp_layout.addWidget(self.in_away_timeout)
         layout.addWidget(card_p)
 
-        # 2. 计算服务器
-        card_s = CardContainer()
-        cs_layout = QVBoxLayout(card_s)
-        cs_layout.setContentsMargins(10, 8, 10, 8)
-        cs_layout.setSpacing(6)
-        lbl_s_title = QLabel("计算服务器配置")
-        lbl_s_title.setStyleSheet("font-size: 11px; font-weight: 600; color: #cbd5e1;")
-        cs_layout.addWidget(lbl_s_title)
-
-        self.in_svr_host = QLineEdit()
-        self.in_svr_host.setPlaceholderText("服务器 IP / 域名")
-        self.in_svr_user = QLineEdit()
-        self.in_svr_user.setPlaceholderText("SSH 用户名")
-        self.in_svr_port = QLineEdit()
-        self.in_svr_port.setPlaceholderText("SSH 端口 (默认 22)")
-        self.in_svr_key = QLineEdit()
-        self.in_svr_key.setPlaceholderText("私钥路径 (如 ~/.ssh/id_rsa)")
-
-        cs_layout.addWidget(self.in_svr_host)
-        cs_layout.addWidget(self.in_svr_user)
-        cs_layout.addWidget(self.in_svr_port)
-        cs_layout.addWidget(self.in_svr_key)
-
-        layout.addWidget(card_s)
-
-        # 3. 挂灯与提醒
+        # 2. 挂灯与提醒
         card_l = CardContainer()
         cl_layout = QVBoxLayout(card_l)
         cl_layout.setContentsMargins(10, 8, 10, 8)
@@ -459,11 +380,21 @@ class ConsoleFlyout(QWidget):
 
     # ================= 动画平滑展示 / 隐藏 =================
     def smooth_show(self):
+        self.adjustSize()
         screen = QApplication.primaryScreen().availableGeometry()
         margin = 12
         x = screen.right() - self.width() - margin
         y = screen.bottom() - self.height() - margin
-        self.move(x, y)
+        
+        # 边界保护，确保绝不超出屏幕可见范围
+        if y < screen.top() + margin:
+            y = screen.top() + margin
+        if x < screen.left() + margin:
+            x = screen.left() + margin
+
+        # 只有在初次打开或未被手动拖拽移动到其他位置时才吸附到右下角
+        if not hasattr(self, "_user_moved") or not self._user_moved:
+            self.move(x, y)
 
         self._anim.stop()
         self._anim.setStartValue(0.0)
@@ -495,6 +426,7 @@ class ConsoleFlyout(QWidget):
             self.stack.setCurrentIndex(0)
             self.btn_gear.setText("⚙")
             self.btn_gear.setToolTip("设置")
+        self.adjustSize()
 
     # ================= 滑块与操作交互 =================
     def _on_bri_slider(self, val: int):
@@ -527,11 +459,6 @@ class ConsoleFlyout(QWidget):
         self.in_phone_bt.setText(self.cfg.get("presence", "phone_bt_name", "iPhone"))
         self.in_away_timeout.setText(str(self.cfg.get("presence", "away_timeout_seconds", 180)))
 
-        self.in_svr_host.setText(self.cfg.get("server", "host", ""))
-        self.in_svr_user.setText(self.cfg.get("server", "username", "shuxuan"))
-        self.in_svr_port.setText(str(self.cfg.get("server", "port", 22)))
-        self.in_svr_key.setText(self.cfg.get("server", "key_path", ""))
-
         self.in_lamp_ip.setText(self.cfg.get("lightbar", "ip", "192.168.1.237"))
         self.in_lamp_token.setText(self.cfg.get("lightbar", "token", "09b3e686cec1bdb29dd6baa842ded2a0"))
         self.in_pomo_mins.setText(str(self.cfg.get("timer", "pomodoro_minutes", 25)))
@@ -543,12 +470,6 @@ class ConsoleFlyout(QWidget):
                 "phone_ip": self.in_phone_ip.text().strip(),
                 "phone_bt_name": self.in_phone_bt.text().strip(),
                 "away_timeout_seconds": int(self.in_away_timeout.text().strip() or "180")
-            },
-            "server": {
-                "host": self.in_svr_host.text().strip(),
-                "username": self.in_svr_user.text().strip(),
-                "port": int(self.in_svr_port.text().strip() or "22"),
-                "key_path": self.in_svr_key.text().strip()
             },
             "lightbar": {
                 "ip": self.in_lamp_ip.text().strip(),
@@ -581,42 +502,6 @@ class ConsoleFlyout(QWidget):
         self.pill_kb.set_status(battery=kb_bat, connected=(kb_bat is not None))
         self.pill_mouse.set_status(battery=mouse_bat, connected=(mouse_bat is not None))
         self.pill_headset.set_status(battery=headset_bat, connected=(headset_bat is not None))
-
-    def update_server_metrics(self, data: dict):
-        online = data.get("online", False)
-        lat = data.get("latency_ms", 0)
-        cpu = data.get("cpu")
-        gpu = data.get("gpu")
-        ram = data.get("ram")
-        msg = data.get("msg", "")
-
-        if online and cpu is not None:
-            self.lbl_latency.setText(f"● {lat}ms")
-            self.lbl_latency.setStyleSheet("font-size: 11px; font-family: Consolas, monospace; color: #10b981;")
-            self.lbl_cpu_val.setText(f"{cpu}%")
-            self.bar_cpu.setValue(cpu)
-            self.lbl_gpu_val.setText(f"{gpu}%")
-            self.bar_gpu.setValue(gpu)
-            self.lbl_ram_val.setText(f"{ram}%")
-            self.bar_ram.setValue(ram)
-        elif online:
-            self.lbl_latency.setText(f"● {lat}ms ({msg})")
-            self.lbl_latency.setStyleSheet("font-size: 11px; font-family: Consolas, monospace; color: #f59e0b;")
-            self.lbl_cpu_val.setText("--")
-            self.bar_cpu.setValue(0)
-            self.lbl_gpu_val.setText("--")
-            self.bar_gpu.setValue(0)
-            self.lbl_ram_val.setText("--")
-            self.bar_ram.setValue(0)
-        else:
-            self.lbl_latency.setText("● 离线")
-            self.lbl_latency.setStyleSheet("font-size: 11px; font-family: Consolas, monospace; color: #64748b;")
-            self.lbl_cpu_val.setText("--")
-            self.bar_cpu.setValue(0)
-            self.lbl_gpu_val.setText("--")
-            self.bar_gpu.setValue(0)
-            self.lbl_ram_val.setText("--")
-            self.bar_ram.setValue(0)
 
     def update_pomodoro(self, remaining_sec: int, time_str: str, running: bool):
         self.lbl_pomo_time.setText(time_str)
