@@ -42,7 +42,7 @@ def set_autostart(enable: bool):
                 except FileNotFoundError:
                     pass
     except Exception as e:
-        print(f"[Autostart] 设置开机自启失败: {e}")
+        pass
 
 
 def create_tray_icon(is_present: bool = True, light_on: bool = True) -> QIcon:
@@ -64,13 +64,13 @@ def create_tray_icon(is_present: bool = True, light_on: bool = True) -> QIcon:
     p.drawRect(15, 11, 2, 10)
     p.drawRoundedRect(10, 21, 12, 3, 1, 1)
 
-    # 发光光束示意 (开灯时)
+    # 发光示意
     if light_on:
-        p.setPen(QPen(QColor(245, 158, 11, 80), 1))
+        p.setPen(QPen(QColor(245, 158, 11, 90), 1))
         p.drawLine(7, 12, 3, 19)
         p.drawLine(25, 12, 29, 19)
 
-    # 右下角手机在场绿点 / 离座灰点
+    # 右下角手机在场指示
     dot_color = QColor("#10b981") if is_present else QColor("#475569")
     p.setBrush(dot_color)
     p.setPen(QPen(QColor("#0f172a"), 1.5))
@@ -82,15 +82,15 @@ def create_tray_icon(is_present: bool = True, light_on: bool = True) -> QIcon:
 
 class LabDeskApp:
     def __init__(self):
-        # 1. 配置中心
         base_dir = os.path.dirname(os.path.abspath(__file__))
         config_path = os.path.join(base_dir, "config.json")
         self.cfg = ConfigManager(config_path)
 
-        # 2. 核心硬件与监测服务
+        # 硬件与监控模块
         self.light = Mijia1SLight(
-            ip=self.cfg.get("lightbar", "ip", ""),
-            token=self.cfg.get("lightbar", "token", ""),
+            ip=self.cfg.get("lightbar", "ip", "192.168.1.237"),
+            token=self.cfg.get("lightbar", "token", "09b3e686cec1bdb29dd6baa842ded2a0"),
+            did=self.cfg.get("lightbar", "did", "976172954"),
             initial_on=self.cfg.get("lightbar", "is_on", True),
             initial_bri=self.cfg.get("lightbar", "current_brightness", 85),
             initial_temp=self.cfg.get("lightbar", "current_temp", 5000)
@@ -101,7 +101,7 @@ class LabDeskApp:
         )
 
         self.server_monitor = ServerMonitor(
-            host=self.cfg.get("server", "host", "192.168.31.100"),
+            host=self.cfg.get("server", "host", ""),
             port=self.cfg.get("server", "port", 22),
             username=self.cfg.get("server", "username", "shuxuan"),
             key_path=self.cfg.get("server", "key_path", ""),
@@ -115,16 +115,17 @@ class LabDeskApp:
             away_timeout=self.cfg.get("presence", "away_timeout_seconds", 180)
         )
 
+        # 原生 Qt 定时器驱动，1秒精准刷新，0延迟
         self.timer_mgr = TimerManager(
             pomodoro_minutes=self.cfg.get("timer", "pomodoro_minutes", 25),
             sedentary_minutes=self.cfg.get("timer", "sedentary_reminder_minutes", 50)
         )
 
-        # 3. 悬浮中控台 UI
+        # 悬浮中控台
         self.flyout = ConsoleFlyout(self.cfg)
         self._bind_events()
 
-        # 4. 系统任务栏托盘
+        # 任务栏托盘
         self.tray_icon = QSystemTrayIcon()
         self.tray_icon.setIcon(create_tray_icon(is_present=True, light_on=self.light.power))
         self.tray_icon.setToolTip("实验室桌面控制台 (Lab Desk Console)")
@@ -133,48 +134,37 @@ class LabDeskApp:
         self._build_tray_menu()
         self.tray_icon.show()
 
-        # 5. 启动各个异步监测子线程
+        # 启动后台服务 (纯异步线程，严禁在主线程阻塞运行)
         self.bt_monitor.start()
         self.server_monitor.start()
         self.presence.start()
         self.timer_mgr.start()
 
-        # 初次电量及服务器拉取
-        QTimer.singleShot(500, self._initial_sync)
-
     def _bind_events(self):
-        # 挂灯控制联动
+        # 挂灯交互信号
         self.flyout.light_power_changed.connect(self._on_light_power)
         self.flyout.light_brightness_changed.connect(self._on_light_brightness)
         self.flyout.light_temp_changed.connect(self._on_light_temp)
         self.flyout.light_scene_selected.connect(self._on_light_scene)
 
-        # 番茄钟与健康
-        self.flyout.pomodoro_toggled.connect(self._on_pomodoro_toggled)
+        # 番茄钟与健康 (Qt 信号直接连接，实时刷新)
+        self.flyout.pomodoro_toggled.connect(self.timer_mgr.toggle_pomodoro)
         self.flyout.water_drunk.connect(self._on_water_drunk)
+        self.timer_mgr.pomo_tick.connect(self.flyout.update_pomodoro)
+        self.timer_mgr.pomo_finished.connect(self._notify_pomo_finished)
+        self.timer_mgr.health_tick.connect(self.flyout.update_health)
+        self.timer_mgr.sedentary_alert.connect(self._notify_sedentary)
 
-        # 设置保存
+        # 配置保存
         self.flyout.settings_saved.connect(self._on_settings_saved)
 
-        # 挂灯底层状态同步
+        # 挂灯底层硬件回调
         self.light.set_state_change_callback(self._on_light_hardware_changed)
 
-        # 外设电量回调
-        self.bt_monitor.set_callback(lambda devs: QTimer.singleShot(0, lambda: self.flyout.update_bluetooth_devices(devs)))
-
-        # 服务器性能回调
+        # 异步监控回调 (通过 QTimer 调度回 Qt 主事件循环刷新界面)
+        self.bt_monitor.set_callback(lambda data: QTimer.singleShot(0, lambda: self.flyout.update_bluetooth_dict(data)))
         self.server_monitor.set_callback(lambda data: QTimer.singleShot(0, lambda: self.flyout.update_server_metrics(data)))
-
-        # 在场感知联动
         self.presence.set_callback(self._on_presence_changed)
-
-        # 番茄钟 & 久坐回调
-        self.timer_mgr.set_callbacks(
-            on_pomo_tick=lambda sec, s: QTimer.singleShot(0, lambda: self.flyout.update_pomodoro(sec, s, self.timer_mgr.pomo_is_running)),
-            on_pomo_finish=lambda: QTimer.singleShot(0, self._notify_pomo_finished),
-            on_health_tick=lambda a, t: QTimer.singleShot(0, lambda: self.flyout.update_health(a, t)),
-            on_sedentary_alert=lambda: QTimer.singleShot(0, self._notify_sedentary)
-        )
 
     def _build_tray_menu(self):
         menu = QMenu()
@@ -197,7 +187,7 @@ class LabDeskApp:
         """)
 
         act_show = QAction("打开中控台", menu)
-        act_show.triggered.connect(self._show_flyout)
+        act_show.triggered.connect(self.flyout.smooth_show)
         menu.addAction(act_show)
 
         menu.addSeparator()
@@ -220,30 +210,17 @@ class LabDeskApp:
 
         self.tray_icon.setContextMenu(menu)
 
-    def _initial_sync(self):
-        # 初始外设与服务器状态拉取
-        devs = self.bt_monitor.query_once()
-        self.flyout.update_bluetooth_devices(devs)
-        metrics = self.server_monitor.query_once()
-        self.flyout.update_server_metrics(metrics)
-
     def _on_tray_activated(self, reason):
         if reason == QSystemTrayIcon.ActivationReason.Trigger:
-            # 单击托盘切换悬浮窗
+            # 单击托盘：极速平滑展开/隐藏
             if self.flyout.isVisible():
-                self.flyout.hide()
+                self.flyout.smooth_hide()
             else:
-                self._show_flyout()
-
-    def _show_flyout(self):
-        tray_geom = self.tray_icon.geometry()
-        self.flyout.position_near_tray(tray_geom)
-        self.flyout.show()
-        self.flyout.activateWindow()
+                self.flyout.smooth_show()
 
     def _on_light_power(self, on: bool):
         self.light.set_power(on)
-        self.cfg.set("lightbar", "is_on", on)
+        self.cfg.set("lightbar", "is_on", on, immediate_save=True)
         self._update_tray_icon()
 
     def _on_light_brightness(self, bri: int):
@@ -275,7 +252,6 @@ class LabDeskApp:
             self.act_power.setText("关灯" if self.light.power else "开灯")
 
     def _on_presence_changed(self, is_present: bool):
-        # 切换中控台顶部指示灯
         QTimer.singleShot(0, lambda: self.flyout.update_presence(is_present))
         self.timer_mgr.set_presence(is_present)
         self._update_tray_icon()
@@ -294,12 +270,6 @@ class LabDeskApp:
             if not self.light.power:
                 self.light.set_power(True)
 
-    def _on_pomodoro_toggled(self):
-        is_running = self.timer_mgr.toggle_pomodoro()
-        rem_sec = self.timer_mgr.pomo_remaining_seconds
-        s = self.timer_mgr.get_pomo_string()
-        self.flyout.update_pomodoro(rem_sec, s, is_running)
-
     def _on_water_drunk(self):
         self.timer_mgr.drink_water()
         self.tray_icon.showMessage(
@@ -311,15 +281,15 @@ class LabDeskApp:
 
     def _notify_pomo_finished(self):
         self.tray_icon.showMessage(
-            "🍅 番茄钟完成！",
-            "一个番茄时钟已结束，建议起立活动放松 5 分钟。",
+            "番茄钟完成！",
+            "专注时钟已结束，建议起立活动放松 5 分钟。",
             QSystemTrayIcon.MessageIcon.Information,
             4000
         )
 
     def _notify_sedentary(self):
         self.tray_icon.showMessage(
-            "🍵 久坐关怀提醒",
+            "久坐关怀提醒",
             "你已连续在工位专注工作 50 分钟，喝口水、放松一下双眼吧！",
             QSystemTrayIcon.MessageIcon.Warning,
             4000
@@ -328,9 +298,8 @@ class LabDeskApp:
     def _on_settings_saved(self, data: dict):
         for sec, items in data.items():
             for k, v in items.items():
-                self.cfg.set(sec, k, v)
+                self.cfg.set(sec, k, v, immediate_save=True)
 
-        # 实时生效至各后台监测器
         self.presence.update_config(
             phone_ip=data["presence"]["phone_ip"],
             phone_bt_name=data["presence"]["phone_bt_name"],
@@ -367,6 +336,7 @@ class LabDeskApp:
 
 
 def main():
+    # 启用高 DPI 缩放支持
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
 

@@ -1,45 +1,28 @@
 import json
 import subprocess
 import threading
-from typing import List, Dict, Callable, Optional
-
-
-def classify_device(name: str) -> str:
-    n = name.lower()
-    if any(k in n for k in ["key", "keyboard", "dk68", "pop keys"]):
-        return "keyboard"
-    if any(k in n for k in ["mouse", "anywhere", "master", "silent"]):
-        return "mouse"
-    if any(k in n for k in ["airpods", "wh-", "headphone", "headset", "earphone", "buds"]):
-        return "headset"
-    return "other"
-
-
-def get_device_icon(category: str) -> str:
-    if category == "keyboard":
-        return "⌨️"
-    elif category == "mouse":
-        return "🖱️"
-    elif category == "headset":
-        return "🎧"
-    return "📶"
+from typing import Dict, Callable, Optional
 
 
 class BluetoothBatteryMonitor:
     """
-    Windows 10/11 原生蓝牙外设电量监控器
-    通过 PnP Device Property 异步查询电池电量，极低开销
+    Windows 原生蓝牙外设电量监控
+    精准映射 键盘 / 鼠标 / 耳机，离线明确指示
     """
 
     def __init__(self, check_interval_seconds: int = 30):
         self.interval = check_interval_seconds
-        self.devices: List[Dict] = []
+        self.data: Dict[str, Optional[int]] = {
+            "keyboard": None,
+            "mouse": None,
+            "headset": None
+        }
         self._lock = threading.Lock()
-        self._callback: Optional[Callable[[List[Dict]], None]] = None
+        self._callback: Optional[Callable[[Dict[str, Optional[int]]], None]] = None
         self._running = False
         self._thread: Optional[threading.Thread] = None
 
-    def set_callback(self, cb: Callable[[List[Dict]], None]):
+    def set_callback(self, cb: Callable[[Dict[str, Optional[int]]], None]):
         self._callback = cb
 
     def start(self):
@@ -52,10 +35,7 @@ class BluetoothBatteryMonitor:
     def stop(self):
         self._running = False
 
-    def query_once(self) -> List[Dict]:
-        """
-        调用 PowerShell 一键查询所有匹配外设的电量
-        """
+    def query_once(self) -> Dict[str, Optional[int]]:
         ps_script = r"""
         $devices = Get-PnpDevice -Class 'Bluetooth' -Status 'OK' -ErrorAction SilentlyContinue | Where-Object { $_.InstanceId -match '^(BTHLE|BTHENUM)\\DEV_' }
         $out = @()
@@ -77,46 +57,42 @@ class BluetoothBatteryMonitor:
                 ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps_script],
                 capture_output=True,
                 text=True,
-                timeout=15,
+                timeout=12,
                 creationflags=subprocess.CREATE_NO_WINDOW if hasattr(subprocess, "CREATE_NO_WINDOW") else 0
             )
             out_str = res.stdout.strip()
-            if not out_str:
-                return self._get_cached_or_default()
+            result_map = {
+                "keyboard": None,
+                "mouse": None,
+                "headset": None
+            }
 
-            data = json.loads(out_str)
-            if isinstance(data, dict):
-                data = [data]
+            if out_str:
+                raw_items = json.loads(out_str)
+                if isinstance(raw_items, dict):
+                    raw_items = [raw_items]
 
-            results = []
-            for item in data:
-                name = item.get("Name", "Bluetooth Device")
-                bat = item.get("Battery", 100)
-                cat = classify_device(name)
-                results.append({
-                    "name": name,
-                    "battery": bat,
-                    "type": cat,
-                    "icon": get_device_icon(cat)
-                })
+                for item in raw_items:
+                    name = item.get("Name", "").lower()
+                    bat = item.get("Battery")
+                    if bat is not None:
+                        bat = int(bat)
+                        if any(k in name for k in ["key", "keyboard", "dk68", "pop keys"]):
+                            if result_map["keyboard"] is None:
+                                result_map["keyboard"] = bat
+                        elif any(k in name for k in ["mouse", "anywhere", "master", "silent"]):
+                            if result_map["mouse"] is None:
+                                result_map["mouse"] = bat
+                        elif any(k in name for k in ["airpods", "wh-", "headphone", "headset", "earphone", "buds"]):
+                            if result_map["headset"] is None:
+                                result_map["headset"] = bat
 
             with self._lock:
-                self.devices = results
-            return results
-        except Exception as e:
-            # print(f"[Bluetooth] 查询异常: {e}")
-            return self._get_cached_or_default()
-
-    def _get_cached_or_default(self) -> List[Dict]:
-        with self._lock:
-            if self.devices:
-                return self.devices
-        # 默认示例外设（确保未连接时有干净占位）
-        return [
-            {"name": "键盘", "battery": 85, "type": "keyboard", "icon": "⌨️"},
-            {"name": "鼠标", "battery": 60, "type": "mouse", "icon": "🖱️"},
-            {"name": "耳机", "battery": 18, "type": "headset", "icon": "🎧"}
-        ]
+                self.data = result_map
+            return result_map
+        except Exception:
+            with self._lock:
+                return self.data.copy()
 
     def _loop(self):
         while self._running:
@@ -124,7 +100,6 @@ class BluetoothBatteryMonitor:
             if self._callback:
                 self._callback(devs)
             
-            # 分段休眠，便于快速响应 stop
             for _ in range(self.interval):
                 if not self._running:
                     break

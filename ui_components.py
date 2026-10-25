@@ -1,9 +1,8 @@
 from PyQt6.QtCore import Qt, QSize, pyqtSignal
 from PyQt6.QtWidgets import (
-    QWidget, QHBoxLayout, QVBoxLayout, QLabel, QPushButton, QSlider, QProgressBar
+    QWidget, QHBoxLayout, QVBoxLayout, QLabel, QPushButton, QSlider, QFrame
 )
 from PyQt6.QtGui import QPainter, QColor, QPen, QBrush
-
 
 DARK_STYLE = """
 QWidget {
@@ -11,47 +10,34 @@ QWidget {
     color: #e2e8f0;
 }
 
-QScrollBar:vertical {
-    border: none;
-    background: transparent;
-    width: 4px;
-    margin: 0;
-}
-QScrollBar::handle:vertical {
-    background: rgba(255, 255, 255, 0.15);
-    min-height: 20px;
-    border-radius: 2px;
-}
-QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
-    height: 0px;
-}
-
 /* 核心输入框 */
 QLineEdit {
-    background-color: #1e222b;
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    background-color: #161920;
+    border: 1px solid rgba(255, 255, 255, 0.1);
     border-radius: 6px;
     color: #f8fafc;
-    padding: 4px 8px;
+    padding: 5px 8px;
     font-size: 12px;
 }
 QLineEdit:focus {
     border: 1px solid #3b82f6;
+    background-color: #1a1e27;
 }
 
-/* 预设场景与常规小按钮 */
+/* 预设场景小按钮 */
 QPushButton.scene-btn {
     background-color: rgba(255, 255, 255, 0.05);
-    border: 1px solid rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.08);
     border-radius: 6px;
     color: #94a3b8;
-    padding: 5px 0;
+    padding: 6px 0;
     font-size: 12px;
+    font-weight: 500;
 }
 QPushButton.scene-btn:hover {
     background-color: rgba(255, 255, 255, 0.12);
     color: #f8fafc;
-    border-color: rgba(255, 255, 255, 0.15);
+    border-color: rgba(255, 255, 255, 0.2);
 }
 QPushButton.scene-btn:pressed {
     background-color: rgba(255, 255, 255, 0.08);
@@ -59,17 +45,19 @@ QPushButton.scene-btn:pressed {
 
 /* 齿轮图标按钮 */
 QPushButton.icon-btn {
-    background-color: rgba(255, 255, 255, 0.05);
-    border: 1px solid rgba(255, 255, 255, 0.06);
-    border-radius: 6px;
-    color: #94a3b8;
+    background-color: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 7px;
+    color: #cbd5e1;
+    font-size: 12px;
 }
 QPushButton.icon-btn:hover {
-    background-color: rgba(255, 255, 255, 0.12);
+    background-color: rgba(255, 255, 255, 0.15);
     color: #ffffff;
+    border-color: rgba(255, 255, 255, 0.25);
 }
 
-/* 保存大按钮 */
+/* 主操作按钮 */
 QPushButton.primary-btn {
     background-color: #2563eb;
     border: none;
@@ -77,34 +65,93 @@ QPushButton.primary-btn {
     color: #ffffff;
     font-size: 12px;
     font-weight: 600;
-    padding: 7px;
+    padding: 8px;
 }
 QPushButton.primary-btn:hover {
     background-color: #3b82f6;
+}
+
+/* 次级操作按钮 */
+QPushButton.sub-btn {
+    background-color: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 6px;
+    color: #94a3b8;
+    font-size: 11px;
+    padding: 4px 8px;
+}
+QPushButton.sub-btn:hover {
+    background-color: rgba(255, 255, 255, 0.12);
+    color: #f1f5f9;
 }
 """
 
 
 class CardContainer(QWidget):
-    """深色磨砂微件卡片"""
+    """
+    深色磨砂微件卡片
+    必须开启 WA_StyledBackground，否则 QWidget 子类在 QSS 中不会绘制背景色与边框
+    """
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setStyleSheet("""
             CardContainer {
-                background-color: #171a21;
-                border: 1px solid rgba(255, 255, 255, 0.05);
+                background-color: #1a1e26;
+                border: 1px solid rgba(255, 255, 255, 0.08);
                 border-radius: 12px;
             }
         """)
 
 
+class DevicePill(QWidget):
+    """
+    外设电量单项胶囊小组件（摒弃 Emoji，纯文字排版 + 状态色彩）
+    """
+    def __init__(self, category_name: str, parent=None):
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setStyleSheet("""
+            DevicePill {
+                background-color: rgba(255, 255, 255, 0.035);
+                border: 1px solid rgba(255, 255, 255, 0.06);
+                border-radius: 8px;
+            }
+        """)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(8, 6, 8, 6)
+        layout.setSpacing(4)
+
+        self.lbl_title = QLabel(category_name)
+        self.lbl_title.setStyleSheet("font-size: 11px; color: #94a3b8; font-weight: 500;")
+
+        self.lbl_val = QLabel("未连接")
+        self.lbl_val.setStyleSheet("font-size: 11px; font-family: Consolas, monospace; color: #64748b; font-weight: 600;")
+        self.lbl_val.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
+        layout.addWidget(self.lbl_title)
+        layout.addStretch()
+        layout.addWidget(self.lbl_val)
+
+    def set_status(self, battery: int = None, connected: bool = True):
+        if not connected or battery is None:
+            self.lbl_val.setText("未连接")
+            self.lbl_val.setStyleSheet("font-size: 11px; font-family: Consolas, monospace; color: #64748b;")
+        else:
+            self.lbl_val.setText(f"{battery}%")
+            if battery <= 20:
+                self.lbl_val.setStyleSheet("font-size: 11px; font-family: Consolas, monospace; color: #f59e0b; font-weight: 600;")
+            else:
+                self.lbl_val.setStyleSheet("font-size: 11px; font-family: Consolas, monospace; color: #f1f5f9; font-weight: 600;")
+
+
 class SwitchToggle(QWidget):
-    """精美胶囊开关小组件"""
+    """精美开关组件"""
     toggled = pyqtSignal(bool)
 
     def __init__(self, checked: bool = True, parent=None):
         super().__init__(parent)
-        self.setFixedSize(32, 18)
+        self.setFixedSize(34, 19)
         self._checked = checked
         self.setCursor(Qt.CursorShape.PointingHandCursor)
 
@@ -125,21 +172,20 @@ class SwitchToggle(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
 
-        # 胶囊背景
-        bg_color = QColor(255, 255, 255, 65) if self._checked else QColor(255, 255, 255, 20)
+        # 胶囊底色
+        bg_color = QColor(37, 99, 235) if self._checked else QColor(255, 255, 255, 25)
         p.setBrush(QBrush(bg_color))
         p.setPen(Qt.PenStyle.NoPen)
         p.drawRoundedRect(0, 0, self.width(), self.height(), 9, 9)
 
-        # 圆点
-        dot_color = QColor("#ffffff") if self._checked else QColor("#64748b")
-        p.setBrush(QBrush(dot_color))
-        x = self.width() - 15 if self._checked else 3
-        p.drawEllipse(x, 3, 12, 12)
+        # 滑动圆点
+        p.setBrush(QBrush(QColor("#ffffff")))
+        x = self.width() - 16 if self._checked else 3
+        p.drawEllipse(x, 3, 13, 13)
 
 
 class ThinProgressBar(QWidget):
-    """3px 极细流光进度条"""
+    """极细流光进度条"""
     def __init__(self, color_hex: str = "#e2e8f0", parent=None):
         super().__init__(parent)
         self.setFixedHeight(4)
@@ -180,7 +226,6 @@ class ModernSlider(QSlider):
         self._step = step
 
         if is_temp:
-            # 色温渐变轨道
             groove_style = """
                 QSlider::groove:horizontal {
                     height: 5px;
@@ -190,35 +235,33 @@ class ModernSlider(QSlider):
                 }
             """
         else:
-            # 基础深色轨道
             groove_style = """
                 QSlider::groove:horizontal {
                     height: 5px;
-                    background: rgba(255, 255, 255, 0.15);
+                    background: rgba(255, 255, 255, 0.18);
                     border-radius: 2px;
                 }
                 QSlider::sub-page:horizontal {
-                    background: #e2e8f0;
+                    background: #f1f5f9;
                     border-radius: 2px;
                 }
             """
 
         self.setStyleSheet(f"""
             QSlider {{
-                height: 18px;
+                height: 20px;
             }}
             {groove_style}
             QSlider::handle:horizontal {{
                 background: #ffffff;
-                width: 12px;
-                height: 12px;
-                margin: -4px 0;
-                border-radius: 6px;
-                border: 1px solid rgba(0, 0, 0, 0.2);
+                width: 14px;
+                height: 14px;
+                margin: -5px 0;
+                border-radius: 7px;
+                border: 1px solid rgba(0, 0, 0, 0.25);
             }}
             QSlider::handle:horizontal:hover {{
                 background: #f8fafc;
-                transform: scale(1.1);
             }}
         """)
 

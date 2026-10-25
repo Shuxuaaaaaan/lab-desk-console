@@ -11,14 +11,13 @@ DEFAULT_CONFIG = {
         "auto_turn_off_light": True
     },
     "lightbar": {
-        "ip": "192.168.31.200",
-        "token": "your_lightbar_token_here",
-        "model": "yeelink.light.lamp15",
+        "ip": "192.168.1.237",
+        "token": "09b3e686cec1bdb29dd6baa842ded2a0",
+        "did": "976172954",
+        "model": "yeelink.light.lamp22",
         "current_brightness": 85,
         "current_temp": 5000,
         "is_on": True,
-        "camera_sync": True,
-        "screen_lock_sync": True,
         "presets": {
             "work": {"brightness": 85, "temp": 5000},
             "study": {"brightness": 100, "temp": 4000},
@@ -40,17 +39,21 @@ DEFAULT_CONFIG = {
     },
     "timer": {
         "pomodoro_minutes": 25,
-        "sedentary_reminder_minutes": 50,
-        "sound_alert": False
+        "sedentary_reminder_minutes": 50
     }
 }
 
 
 class ConfigManager:
+    """
+    配置管理器 (内存高效读写 + 防抖延迟落盘)
+    杜绝高频滑块拖动时反复触发磁盘 IO 导致界面卡顿
+    """
     def __init__(self, config_path: str):
         self.config_path = config_path
         self._lock = threading.Lock()
         self.data = self._load()
+        self._save_timer = None
 
     def _load(self) -> dict:
         if not os.path.exists(self.config_path):
@@ -59,7 +62,6 @@ class ConfigManager:
         try:
             with open(self.config_path, "r", encoding="utf-8") as f:
                 loaded = json.load(f)
-            # 浅层合并缺失项
             for k, v in DEFAULT_CONFIG.items():
                 if k not in loaded:
                     loaded[k] = v
@@ -69,7 +71,6 @@ class ConfigManager:
                             loaded[k][sub_k] = sub_v
             return loaded
         except Exception as e:
-            print(f"[Config] 加载配置文件失败，使用默认配置: {e}")
             return DEFAULT_CONFIG.copy()
 
     def _save_raw(self, cfg: dict):
@@ -77,11 +78,20 @@ class ConfigManager:
             with open(self.config_path, "w", encoding="utf-8") as f:
                 json.dump(cfg, f, indent=2, ensure_ascii=False)
         except Exception as e:
-            print(f"[Config] 保存配置文件失败: {e}")
+            pass
 
     def save(self):
+        """立即同步保存至磁盘"""
         with self._lock:
             self._save_raw(self.data)
+
+    def save_delayed(self, delay: float = 1.0):
+        """防抖异步保存，避免滑块每滑动 1 像素写一次磁盘"""
+        if self._save_timer is not None:
+            self._save_timer.cancel()
+        self._save_timer = threading.Timer(delay, self.save)
+        self._save_timer.daemon = True
+        self._save_timer.start()
 
     def get(self, section: str, key: str = None, default=None):
         with self._lock:
@@ -90,9 +100,13 @@ class ConfigManager:
                 return sec
             return sec.get(key, default)
 
-    def set(self, section: str, key: str, value):
+    def set(self, section: str, key: str, value, immediate_save: bool = False):
         with self._lock:
             if section not in self.data:
                 self.data[section] = {}
             self.data[section][key] = value
-        self.save()
+        
+        if immediate_save:
+            self.save()
+        else:
+            self.save_delayed(1.0)
