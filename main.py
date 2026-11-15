@@ -105,7 +105,8 @@ class LabDeskApp:
         )
 
         self.timer_mgr = TimerManager(
-            pomodoro_minutes=self.cfg.get("timer", "pomodoro_minutes", 25),
+            focus_minutes=self.cfg.get("timer", "pomodoro_focus_minutes", 30),
+            break_minutes=self.cfg.get("timer", "pomodoro_break_minutes", 10),
             sedentary_minutes=self.cfg.get("timer", "sedentary_reminder_minutes", 50)
         )
 
@@ -146,10 +147,17 @@ class LabDeskApp:
 
         # 同步初始状态到 UI（避免后台线程早于信号绑定时漏刷新）
         self.flyout.update_lcd_status(self.lcd.is_connected(), self.lcd.get_status_detail())
+        self.flyout.update_timer_targets(
+            self.timer_mgr.focus_target_minutes,
+            self.timer_mgr.break_target_minutes,
+            self.timer_mgr.sedentary_target_minutes,
+        )
         self.flyout.update_pomodoro(
             self.timer_mgr.pomo_remaining_seconds,
             self.timer_mgr.get_pomo_string(),
             self.timer_mgr.pomo_state,
+            self.timer_mgr.pomo_phase,
+            self.timer_mgr.current_phase_target_seconds,
         )
         self.flyout.update_health(
             self.timer_mgr.active_minutes,
@@ -180,8 +188,9 @@ class LabDeskApp:
             "light_bri": self.light.brightness,
             "pomo_str": self.timer_mgr.get_pomo_string(),
             "pomo_state": self.timer_mgr.pomo_state,
+            "pomo_phase": self.timer_mgr.pomo_phase,
             "pomo_remaining": self.timer_mgr.pomo_remaining_seconds,
-            "pomo_total": self.timer_mgr.pomo_target_seconds,
+            "pomo_total": self.timer_mgr.current_phase_target_seconds,
         }
 
     def _bind_events(self):
@@ -201,10 +210,12 @@ class LabDeskApp:
         # 番茄钟与健康
         self.flyout.pomodoro_toggled.connect(self._on_pomo_toggled)
         self.flyout.pomodoro_reset.connect(self._on_pomo_reset)
-        self.flyout.pomodoro_duration_delta.connect(self._on_pomo_duration_delta)
+        self.flyout.pomodoro_focus_delta.connect(self._on_pomo_focus_delta)
+        self.flyout.pomodoro_break_delta.connect(self._on_pomo_break_delta)
+        self.flyout.sedentary_delta.connect(self._on_sedentary_delta)
         self.flyout.water_drunk.connect(self._on_water_drunk)
         self.timer_mgr.pomo_tick.connect(self._on_pomo_tick)
-        self.timer_mgr.pomo_finished.connect(self._notify_pomo_finished)
+        self.timer_mgr.pomo_phase_finished.connect(self._notify_pomo_phase_finished)
         self.timer_mgr.health_tick.connect(self.flyout.update_health)
         self.timer_mgr.sedentary_alert.connect(self._notify_sedentary)
 
@@ -388,25 +399,57 @@ class LabDeskApp:
         self.timer_mgr.reset_pomodoro()
         self.lcd.notify_state_changed()
 
-    def _on_pomo_duration_delta(self, delta: int):
-        new_mins = self.timer_mgr.adjust_pomodoro_minutes(delta)
-        self.cfg.set("timer", "pomodoro_minutes", new_mins, immediate_save=True)
-        self.flyout.update_pomodoro_target(new_mins)
+    def _on_pomo_focus_delta(self, delta: int):
+        new_mins = self.timer_mgr.adjust_focus_minutes(delta)
+        self.cfg.set("timer", "pomodoro_focus_minutes", new_mins, immediate_save=True)
+        self.flyout.update_timer_targets(
+            self.timer_mgr.focus_target_minutes,
+            self.timer_mgr.break_target_minutes,
+            self.timer_mgr.sedentary_target_minutes,
+        )
         self.lcd.notify_state_changed()
 
-    def _on_pomo_tick(self, remaining_sec: int, time_str: str, state: str):
-        self.flyout.update_pomodoro(remaining_sec, time_str, state)
+    def _on_pomo_break_delta(self, delta: int):
+        new_mins = self.timer_mgr.adjust_break_minutes(delta)
+        self.cfg.set("timer", "pomodoro_break_minutes", new_mins, immediate_save=True)
+        self.flyout.update_timer_targets(
+            self.timer_mgr.focus_target_minutes,
+            self.timer_mgr.break_target_minutes,
+            self.timer_mgr.sedentary_target_minutes,
+        )
+        self.lcd.notify_state_changed()
+
+    def _on_sedentary_delta(self, delta: int):
+        new_mins = self.timer_mgr.adjust_sedentary_minutes(delta)
+        self.cfg.set("timer", "sedentary_reminder_minutes", new_mins, immediate_save=True)
+        self.flyout.update_timer_targets(
+            self.timer_mgr.focus_target_minutes,
+            self.timer_mgr.break_target_minutes,
+            self.timer_mgr.sedentary_target_minutes,
+        )
+
+    def _on_pomo_tick(self, remaining_sec: int, time_str: str, state: str, phase: str, target_sec: int):
+        self.flyout.update_pomodoro(remaining_sec, time_str, state, phase, target_sec)
 
     def _on_water_drunk(self):
         self.timer_mgr.drink_water()
 
-    def _notify_pomo_finished(self):
-        self.tray_icon.showMessage(
-            "番茄钟完成！",
-            "专注时钟已结束，建议起立活动放松 5 分钟。",
-            self.app_icon,
-            4000
-        )
+    def _notify_pomo_phase_finished(self, finished_phase: str):
+        if finished_phase == "focus":
+            self.tray_icon.showMessage(
+                "本轮学习结束！",
+                f"已自动进入 {self.timer_mgr.break_target_minutes} 分钟休息阶段，放松活动一下吧。",
+                self.app_icon,
+                5000
+            )
+        else:
+            self.tray_icon.showMessage(
+                "休息结束！",
+                f"已自动开始新一轮 {self.timer_mgr.focus_target_minutes} 分钟学习专注。",
+                self.app_icon,
+                5000
+            )
+        self.lcd.notify_state_changed()
 
     def _notify_sedentary(self):
         target = self.timer_mgr.sedentary_target_minutes
@@ -428,10 +471,15 @@ class LabDeskApp:
         )
         self.lcd.set_port(data["lcd"]["port"])
         self.timer_mgr.update_config(
-            pomo_mins=data["timer"]["pomodoro_minutes"],
+            focus_mins=data["timer"]["pomodoro_focus_minutes"],
+            break_mins=data["timer"]["pomodoro_break_minutes"],
             sed_mins=data["timer"]["sedentary_reminder_minutes"]
         )
-        self.flyout.update_pomodoro_target(self.timer_mgr.pomo_target_minutes)
+        self.flyout.update_timer_targets(
+            self.timer_mgr.focus_target_minutes,
+            self.timer_mgr.break_target_minutes,
+            self.timer_mgr.sedentary_target_minutes,
+        )
         self.lcd.notify_state_changed()
         self.tray_icon.showMessage(
             "设置中心",

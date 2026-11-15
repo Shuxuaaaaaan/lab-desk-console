@@ -32,7 +32,8 @@ DEFAULT_CONFIG = {
         "camera_fill_brightness": 100
     },
     "timer": {
-        "pomodoro_minutes": 25,
+        "pomodoro_focus_minutes": 30,
+        "pomodoro_break_minutes": 10,
         "sedentary_reminder_minutes": 50
     }
 }

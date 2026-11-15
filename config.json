@@ -29,8 +29,8 @@
   "lcd": {
     "port": "AUTO",
     "auto_connect": true,
-    "brightness": 80,
-    "mode": "clock"
+    "brightness": 78,
+    "mode": "off"
   },
   "automation": {
     "screen_lock_sync": true,
@@ -40,7 +40,8 @@
     "camera_fill_brightness": 100
   },
   "timer": {
-    "pomodoro_minutes": 25,
+    "pomodoro_focus_minutes": 30,
+    "pomodoro_break_minutes": 10,
     "sedentary_reminder_minutes": 50
   }
 }

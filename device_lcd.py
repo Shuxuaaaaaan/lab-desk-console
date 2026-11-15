@@ -195,13 +195,20 @@ class LCDFrameRenderer:
                     d.rectangle((bar_x, y + 2, bar_x + fill_w, y + 9), fill=0)
 
         elif mode == "pomo":
-            pomo_str = state.get("pomo_str", "25:00")
+            pomo_str = state.get("pomo_str", "30:00")
             pomo_state = state.get("pomo_state", "idle")
-            rem = max(0, int(state.get("pomo_remaining", 1500)))
-            tot = max(1, int(state.get("pomo_total", 1500)))
-            tag = {"running": "FOCUS", "paused": "PAUSED"}.get(pomo_state, "READY")
+            pomo_phase = state.get("pomo_phase", "focus")
+            rem = max(0, int(state.get("pomo_remaining", 1800)))
+            tot = max(1, int(state.get("pomo_total", 1800)))
+            if pomo_state == "paused":
+                tag = "PAUSED"
+            elif pomo_state == "running":
+                tag = "BREAK" if pomo_phase == "break" else "FOCUS"
+            else:
+                tag = "READY"
 
-            d.text((2, 1), "POMODORO", font=self._f_small, fill=0)
+            title = "REST" if pomo_phase == "break" else "POMODORO"
+            d.text((2, 1), title, font=self._f_small, fill=0)
             d.text((86, 1), tag, font=self._f_small, fill=0)
             d.line((0, 13, 127, 13), fill=0, width=1)
             d.text((24, 18), pomo_str, font=self._f_huge, fill=0)
@@ -340,16 +347,25 @@ class DotMatrixLCDController(QObject):
             return False
 
         try:
-            ser = serial.Serial(port, LCD_BAUDRATE, timeout=0.6, write_timeout=0.6)
+            ser = serial.Serial(port, LCD_BAUDRATE, timeout=0.25, write_timeout=1.0)
             ser.reset_input_buffer()
-            ser.write(b"\nPING\n")
-            ser.flush()
-            reply = ser.readline().decode("ascii", "ignore").strip()
-            if reply == "OK PONG":
-                self._ser = ser
-                self._last_sent_key = None
-                self._emit_status(True, port)
-                return True
+            for attempt in range(2):
+                if self._stop_event.is_set():
+                    ser.close()
+                    return False
+                if attempt:
+                    time.sleep(2.2)
+                    ser.reset_input_buffer()
+                ser.write(b"\nPING\n")
+                ser.flush()
+                deadline = time.monotonic() + (1.2 if attempt == 0 else 3.0)
+                while time.monotonic() < deadline:
+                    reply = ser.readline().decode("ascii", "ignore").strip()
+                    if reply == "OK PONG":
+                        self._ser = ser
+                        self._last_sent_key = None
+                        self._emit_status(True, port)
+                        return True
             ser.close()
             self._emit_status(False, "握手失败")
             return False
@@ -370,9 +386,13 @@ class DotMatrixLCDController(QObject):
         try:
             self._ser.write(packet)
             self._ser.flush()
-            reply = self._ser.readline().decode("ascii", "ignore").strip()
-            if reply == "OK FRAME":
-                return True
+            deadline = time.monotonic() + 2.0
+            while time.monotonic() < deadline:
+                reply = self._ser.readline().decode("ascii", "ignore").strip()
+                if reply == "OK FRAME":
+                    return True
+                if reply.startswith("ERR"):
+                    return False
             return False
         except Exception:
             return False

@@ -9,40 +9,50 @@ except ImportError:
 
 class TimerManager(QObject):
     """
-    番茄钟计时器与健康关怀
-    支持状态切换（idle / running / paused）、实时时长调整与重置
+    循环番茄钟计时器与久坐健康关怀
+    - 支持 学习(focus) <-> 休息(break) 自动循环切换
+    - 支持学习时长、休息时长、久坐提醒时长实时调整，以及暂停/继续与重置
     """
-    pomo_tick = pyqtSignal(int, str, str)      # remaining_sec, "24:59", state ("idle"|"running"|"paused")
-    pomo_finished = pyqtSignal()
-    health_tick = pyqtSignal(int, int)         # active_mins, target_mins
+    pomo_tick = pyqtSignal(int, str, str, str, int)  # remaining_sec, "30:00", state, phase, target_sec
+    pomo_phase_finished = pyqtSignal(str)            # finished phase ("focus" | "break")
+    health_tick = pyqtSignal(int, int)               # active_mins, target_mins
     sedentary_alert = pyqtSignal()
 
-    MIN_POMO_MINUTES = 1
-    MAX_POMO_MINUTES = 180
+    MIN_FOCUS_MINUTES = 1
+    MAX_FOCUS_MINUTES = 180
+    MIN_BREAK_MINUTES = 1
+    MAX_BREAK_MINUTES = 60
     MIN_SED_MINUTES = 10
     MAX_SED_MINUTES = 240
 
-    def __init__(self, pomodoro_minutes: int = 25, sedentary_minutes: int = 50, parent=None):
+    def __init__(
+        self,
+        focus_minutes: int = 30,
+        break_minutes: int = 10,
+        sedentary_minutes: int = 50,
+        parent=None,
+    ):
         super().__init__(parent)
-        pomo_mins = max(self.MIN_POMO_MINUTES, min(self.MAX_POMO_MINUTES, int(pomodoro_minutes)))
-        sed_mins = max(self.MIN_SED_MINUTES, min(self.MAX_SED_MINUTES, int(sedentary_minutes)))
+        self.focus_target_minutes = max(self.MIN_FOCUS_MINUTES, min(self.MAX_FOCUS_MINUTES, int(focus_minutes)))
+        self.break_target_minutes = max(self.MIN_BREAK_MINUTES, min(self.MAX_BREAK_MINUTES, int(break_minutes)))
+        self.sedentary_target_minutes = max(self.MIN_SED_MINUTES, min(self.MAX_SED_MINUTES, int(sedentary_minutes)))
 
-        self.pomo_target_seconds = pomo_mins * 60
-        self.pomo_remaining_seconds = self.pomo_target_seconds
-        self.pomo_state = "idle"  # "idle" | "running" | "paused"
+        self.pomo_phase = "focus"   # "focus" | "break"
+        self.pomo_state = "idle"    # "idle" | "running" | "paused"
+        self.pomo_remaining_seconds = self.focus_target_minutes * 60
 
-        self.sedentary_target_minutes = sed_mins
         self.active_minutes = 0
         self._second_counter = 0
 
-        # 主定时器 (每 1000ms 精准触发)
         self._timer = QTimer(self)
         self._timer.setInterval(1000)
         self._timer.timeout.connect(self._on_second_tick)
 
     @property
-    def pomo_target_minutes(self) -> int:
-        return max(1, self.pomo_target_seconds // 60)
+    def current_phase_target_seconds(self) -> int:
+        if self.pomo_phase == "break":
+            return self.break_target_minutes * 60
+        return self.focus_target_minutes * 60
 
     def start(self):
         if not self._timer.isActive():
@@ -53,51 +63,71 @@ class TimerManager(QObject):
             self._timer.stop()
 
     def _emit_pomo(self):
-        self.pomo_tick.emit(self.pomo_remaining_seconds, self.get_pomo_string(), self.pomo_state)
+        self.pomo_tick.emit(
+            self.pomo_remaining_seconds,
+            self.get_pomo_string(),
+            self.pomo_state,
+            self.pomo_phase,
+            self.current_phase_target_seconds,
+        )
 
-    def update_config(self, pomo_mins: int, sed_mins: int):
-        pomo_mins = max(self.MIN_POMO_MINUTES, min(self.MAX_POMO_MINUTES, int(pomo_mins)))
-        sed_mins = max(self.MIN_SED_MINUTES, min(self.MAX_SED_MINUTES, int(sed_mins)))
+    def update_config(self, focus_mins: int, break_mins: int, sed_mins: int):
+        self.focus_target_minutes = max(self.MIN_FOCUS_MINUTES, min(self.MAX_FOCUS_MINUTES, int(focus_mins)))
+        self.break_target_minutes = max(self.MIN_BREAK_MINUTES, min(self.MAX_BREAK_MINUTES, int(break_mins)))
+        self.sedentary_target_minutes = max(self.MIN_SED_MINUTES, min(self.MAX_SED_MINUTES, int(sed_mins)))
 
-        self.pomo_target_seconds = pomo_mins * 60
         if self.pomo_state == "idle":
-            self.pomo_remaining_seconds = self.pomo_target_seconds
+            self.pomo_remaining_seconds = self.current_phase_target_seconds
 
-        self.sedentary_target_minutes = sed_mins
         self._emit_pomo()
         self.health_tick.emit(self.active_minutes, self.sedentary_target_minutes)
 
-    def set_pomodoro_minutes(self, minutes: int) -> int:
-        mins = max(self.MIN_POMO_MINUTES, min(self.MAX_POMO_MINUTES, int(minutes)))
-        old_target = self.pomo_target_seconds
-        self.pomo_target_seconds = mins * 60
-        if self.pomo_state == "idle":
-            self.pomo_remaining_seconds = self.pomo_target_seconds
-        else:
-            delta_sec = self.pomo_target_seconds - old_target
-            self.pomo_remaining_seconds = max(
-                60, min(self.MAX_POMO_MINUTES * 60, self.pomo_remaining_seconds + delta_sec)
-            )
+    def adjust_focus_minutes(self, delta: int) -> int:
+        old_target_sec = self.focus_target_minutes * 60
+        new_mins = max(self.MIN_FOCUS_MINUTES, min(self.MAX_FOCUS_MINUTES, self.focus_target_minutes + int(delta)))
+        self.focus_target_minutes = new_mins
+        if self.pomo_phase == "focus":
+            if self.pomo_state == "idle":
+                self.pomo_remaining_seconds = new_mins * 60
+            else:
+                diff = new_mins * 60 - old_target_sec
+                self.pomo_remaining_seconds = max(60, min(self.MAX_FOCUS_MINUTES * 60, self.pomo_remaining_seconds + diff))
         self._emit_pomo()
-        return mins
+        return new_mins
 
-    def adjust_pomodoro_minutes(self, delta: int) -> int:
-        cur = self.pomo_target_minutes
-        return self.set_pomodoro_minutes(cur + delta)
+    def adjust_break_minutes(self, delta: int) -> int:
+        old_target_sec = self.break_target_minutes * 60
+        new_mins = max(self.MIN_BREAK_MINUTES, min(self.MAX_BREAK_MINUTES, self.break_target_minutes + int(delta)))
+        self.break_target_minutes = new_mins
+        if self.pomo_phase == "break":
+            if self.pomo_state == "idle":
+                self.pomo_remaining_seconds = new_mins * 60
+            else:
+                diff = new_mins * 60 - old_target_sec
+                self.pomo_remaining_seconds = max(60, min(self.MAX_BREAK_MINUTES * 60, self.pomo_remaining_seconds + diff))
+        self._emit_pomo()
+        return new_mins
+
+    def adjust_sedentary_minutes(self, delta: int) -> int:
+        new_mins = max(self.MIN_SED_MINUTES, min(self.MAX_SED_MINUTES, self.sedentary_target_minutes + int(delta)))
+        self.sedentary_target_minutes = new_mins
+        self.health_tick.emit(self.active_minutes, self.sedentary_target_minutes)
+        return new_mins
 
     def toggle_pomodoro(self) -> str:
         if self.pomo_state == "running":
             self.pomo_state = "paused"
         else:
             if self.pomo_remaining_seconds <= 0:
-                self.pomo_remaining_seconds = self.pomo_target_seconds
+                self.pomo_remaining_seconds = self.current_phase_target_seconds
             self.pomo_state = "running"
         self._emit_pomo()
         return self.pomo_state
 
     def reset_pomodoro(self):
         self.pomo_state = "idle"
-        self.pomo_remaining_seconds = self.pomo_target_seconds
+        self.pomo_phase = "focus"
+        self.pomo_remaining_seconds = self.focus_target_minutes * 60
         self._emit_pomo()
 
     def drink_water(self):
@@ -122,16 +152,21 @@ class TimerManager(QObject):
     def _on_second_tick(self):
         self._second_counter += 1
 
-        # 1. 番茄钟实时倒计时
+        # 1. 循环番茄钟倒计时 (学习 <-> 休息)
         if self.pomo_state == "running":
             if self.pomo_remaining_seconds > 0:
                 self.pomo_remaining_seconds -= 1
                 self._emit_pomo()
             else:
-                self.pomo_state = "idle"
-                self.pomo_remaining_seconds = self.pomo_target_seconds
+                finished_phase = self.pomo_phase
+                if finished_phase == "focus":
+                    self.pomo_phase = "break"
+                    self.pomo_remaining_seconds = self.break_target_minutes * 60
+                else:
+                    self.pomo_phase = "focus"
+                    self.pomo_remaining_seconds = self.focus_target_minutes * 60
                 self._emit_pomo()
-                self.pomo_finished.emit()
+                self.pomo_phase_finished.emit(finished_phase)
 
         # 2. 久坐累计处理 (每 60 秒检查一次真实键鼠活动)
         if self._second_counter % 60 == 0:
