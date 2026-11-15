@@ -3,13 +3,6 @@ import json
 import threading
 
 DEFAULT_CONFIG = {
-    "presence": {
-        "phone_ip": "192.168.31.50",
-        "phone_bt_name": "iPhone",
-        "check_interval_seconds": 15,
-        "away_timeout_seconds": 180,
-        "auto_turn_off_light": True
-    },
     "lightbar": {
         "ip": "192.168.1.237",
         "token": "09b3e686cec1bdb29dd6baa842ded2a0",
@@ -25,17 +18,18 @@ DEFAULT_CONFIG = {
             "rest": {"brightness": 15, "temp": 2700}
         }
     },
-    "server": {
-        "host": "192.168.31.100",
-        "port": 22,
-        "username": "shuxuan",
-        "key_path": "",
-        "password": "",
-        "check_interval_seconds": 10
+    "lcd": {
+        "port": "AUTO",
+        "auto_connect": True,
+        "brightness": 80,
+        "mode": "clock"
     },
-    "bluetooth": {
-        "check_interval_seconds": 30,
-        "low_battery_threshold": 20
+    "automation": {
+        "screen_lock_sync": True,
+        "fullscreen_game_sync": True,
+        "camera_sync": True,
+        "fullscreen_dim_brightness": 25,
+        "camera_fill_brightness": 100
     },
     "timer": {
         "pomodoro_minutes": 25,

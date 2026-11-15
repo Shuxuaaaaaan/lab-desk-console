@@ -10,29 +10,39 @@ except ImportError:
 class TimerManager(QObject):
     """
     番茄钟计时器与健康关怀
-    基于 Qt 原生 QTimer 驱动，1秒精准触发，杜绝线程调度延迟与卡顿
+    支持状态切换（idle / running / paused）、实时时长调整与重置
     """
-    pomo_tick = pyqtSignal(int, str, bool)     # remaining_sec, "24:59", is_running
+    pomo_tick = pyqtSignal(int, str, str)      # remaining_sec, "24:59", state ("idle"|"running"|"paused")
     pomo_finished = pyqtSignal()
     health_tick = pyqtSignal(int, int)         # active_mins, target_mins
     sedentary_alert = pyqtSignal()
 
+    MIN_POMO_MINUTES = 1
+    MAX_POMO_MINUTES = 180
+    MIN_SED_MINUTES = 10
+    MAX_SED_MINUTES = 240
+
     def __init__(self, pomodoro_minutes: int = 25, sedentary_minutes: int = 50, parent=None):
         super().__init__(parent)
-        self.pomo_target_seconds = pomodoro_minutes * 60
+        pomo_mins = max(self.MIN_POMO_MINUTES, min(self.MAX_POMO_MINUTES, int(pomodoro_minutes)))
+        sed_mins = max(self.MIN_SED_MINUTES, min(self.MAX_SED_MINUTES, int(sedentary_minutes)))
+
+        self.pomo_target_seconds = pomo_mins * 60
         self.pomo_remaining_seconds = self.pomo_target_seconds
-        self.pomo_is_running = False
+        self.pomo_state = "idle"  # "idle" | "running" | "paused"
 
-        self.sedentary_target_minutes = sedentary_minutes
+        self.sedentary_target_minutes = sed_mins
         self.active_minutes = 0
-        self.is_present = True
-
         self._second_counter = 0
 
         # 主定时器 (每 1000ms 精准触发)
         self._timer = QTimer(self)
         self._timer.setInterval(1000)
         self._timer.timeout.connect(self._on_second_tick)
+
+    @property
+    def pomo_target_minutes(self) -> int:
+        return max(1, self.pomo_target_seconds // 60)
 
     def start(self):
         if not self._timer.isActive():
@@ -42,30 +52,57 @@ class TimerManager(QObject):
         if self._timer.isActive():
             self._timer.stop()
 
+    def _emit_pomo(self):
+        self.pomo_tick.emit(self.pomo_remaining_seconds, self.get_pomo_string(), self.pomo_state)
+
     def update_config(self, pomo_mins: int, sed_mins: int):
+        pomo_mins = max(self.MIN_POMO_MINUTES, min(self.MAX_POMO_MINUTES, int(pomo_mins)))
+        sed_mins = max(self.MIN_SED_MINUTES, min(self.MAX_SED_MINUTES, int(sed_mins)))
+
         self.pomo_target_seconds = pomo_mins * 60
-        if not self.pomo_is_running:
+        if self.pomo_state == "idle":
             self.pomo_remaining_seconds = self.pomo_target_seconds
+
         self.sedentary_target_minutes = sed_mins
-        self.pomo_tick.emit(self.pomo_remaining_seconds, self.get_pomo_string(), self.pomo_is_running)
+        self._emit_pomo()
         self.health_tick.emit(self.active_minutes, self.sedentary_target_minutes)
 
-    def toggle_pomodoro(self) -> bool:
-        self.pomo_is_running = not self.pomo_is_running
-        self.pomo_tick.emit(self.pomo_remaining_seconds, self.get_pomo_string(), self.pomo_is_running)
-        return self.pomo_is_running
+    def set_pomodoro_minutes(self, minutes: int) -> int:
+        mins = max(self.MIN_POMO_MINUTES, min(self.MAX_POMO_MINUTES, int(minutes)))
+        old_target = self.pomo_target_seconds
+        self.pomo_target_seconds = mins * 60
+        if self.pomo_state == "idle":
+            self.pomo_remaining_seconds = self.pomo_target_seconds
+        else:
+            delta_sec = self.pomo_target_seconds - old_target
+            self.pomo_remaining_seconds = max(
+                60, min(self.MAX_POMO_MINUTES * 60, self.pomo_remaining_seconds + delta_sec)
+            )
+        self._emit_pomo()
+        return mins
+
+    def adjust_pomodoro_minutes(self, delta: int) -> int:
+        cur = self.pomo_target_minutes
+        return self.set_pomodoro_minutes(cur + delta)
+
+    def toggle_pomodoro(self) -> str:
+        if self.pomo_state == "running":
+            self.pomo_state = "paused"
+        else:
+            if self.pomo_remaining_seconds <= 0:
+                self.pomo_remaining_seconds = self.pomo_target_seconds
+            self.pomo_state = "running"
+        self._emit_pomo()
+        return self.pomo_state
 
     def reset_pomodoro(self):
-        self.pomo_is_running = False
+        self.pomo_state = "idle"
         self.pomo_remaining_seconds = self.pomo_target_seconds
-        self.pomo_tick.emit(self.pomo_remaining_seconds, self.get_pomo_string(), self.pomo_is_running)
+        self._emit_pomo()
 
     def drink_water(self):
         self.active_minutes = 0
         self.health_tick.emit(self.active_minutes, self.sedentary_target_minutes)
-
-    def set_presence(self, present: bool):
-        self.is_present = present
 
     def get_pomo_string(self) -> str:
         m = self.pomo_remaining_seconds // 60
@@ -86,20 +123,20 @@ class TimerManager(QObject):
         self._second_counter += 1
 
         # 1. 番茄钟实时倒计时
-        if self.pomo_is_running:
+        if self.pomo_state == "running":
             if self.pomo_remaining_seconds > 0:
                 self.pomo_remaining_seconds -= 1
-                self.pomo_tick.emit(self.pomo_remaining_seconds, self.get_pomo_string(), True)
+                self._emit_pomo()
             else:
-                self.pomo_is_running = False
+                self.pomo_state = "idle"
                 self.pomo_remaining_seconds = self.pomo_target_seconds
-                self.pomo_tick.emit(self.pomo_remaining_seconds, self.get_pomo_string(), False)
+                self._emit_pomo()
                 self.pomo_finished.emit()
 
-        # 2. 久坐累计处理 (每 60 秒检查一次真实在位键鼠活动)
+        # 2. 久坐累计处理 (每 60 秒检查一次真实键鼠活动)
         if self._second_counter % 60 == 0:
             idle = self._get_idle_seconds()
-            if self.is_present and idle < 300:
+            if idle < 300:
                 self.active_minutes += 1
                 if self.active_minutes >= self.sedentary_target_minutes:
                     self.sedentary_alert.emit()

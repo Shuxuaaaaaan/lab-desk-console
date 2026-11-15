@@ -11,18 +11,16 @@ try:
 except Exception:
     pass
 
-from PyQt6.QtCore import Qt, QTimer, QPointF, QRectF, QByteArray
+from PyQt6.QtCore import Qt, QRectF, QByteArray
 from PyQt6.QtWidgets import QApplication, QSystemTrayIcon, QMenu
 from PyQt6.QtGui import QIcon, QPainter, QAction, QPixmap
 from PyQt6.QtSvg import QSvgRenderer
 
 from config_manager import ConfigManager
 from device_lightbar import Mijia1SLight
-from monitor_bluetooth import BluetoothBatteryMonitor
-from presence_detector import PresenceDetector
+from device_lcd import DotMatrixLCDController
 from timer_manager import TimerManager
 from ui_console import ConsoleFlyout
-from ui_countdown import PresenceCountdownPill
 from register_shortcut import register_app_shortcut
 from monitors_automation import WindowsSessionMonitor, FullscreenMonitor, CameraMonitor
 
@@ -69,7 +67,7 @@ SVG_GOOGLE_LIGHT_OFF = """<svg xmlns="http://www.w3.org/2000/svg" height="24" wi
 </svg>"""
 
 
-def create_tray_icon(is_present: bool = True, light_on: bool = True) -> QIcon:
+def create_tray_icon(light_on: bool = True) -> QIcon:
     """使用 Google Material Symbols 官方单色线条图标渲染托盘图标，开灯为亮白，关灯为静默深灰"""
     size = 64
     svg_str = SVG_GOOGLE_LIGHT_ON if light_on else SVG_GOOGLE_LIGHT_OFF
@@ -106,20 +104,17 @@ class LabDeskApp:
             initial_temp=self.cfg.get("lightbar", "current_temp", 5000)
         )
 
-        self.bt_monitor = BluetoothBatteryMonitor(
-            check_interval_seconds=self.cfg.get("bluetooth", "check_interval_seconds", 300)
-        )
-
-        self.presence = PresenceDetector(
-            phone_ip=self.cfg.get("presence", "phone_ip", "192.168.31.50"),
-            phone_bt_name=self.cfg.get("presence", "phone_bt_name", "iPhone"),
-            check_interval=self.cfg.get("presence", "check_interval_seconds", 15),
-            away_timeout=self.cfg.get("presence", "away_timeout_seconds", 180)
-        )
-
         self.timer_mgr = TimerManager(
             pomodoro_minutes=self.cfg.get("timer", "pomodoro_minutes", 25),
             sedentary_minutes=self.cfg.get("timer", "sedentary_reminder_minutes", 50)
+        )
+
+        self.lcd = DotMatrixLCDController(
+            port=self.cfg.get("lcd", "port", "AUTO"),
+            auto_connect=self.cfg.get("lcd", "auto_connect", True),
+            brightness=self.cfg.get("lcd", "brightness", 80),
+            mode=self.cfg.get("lcd", "mode", "clock"),
+            state_provider=self._get_lcd_state,
         )
 
         # 状态备份
@@ -128,13 +123,6 @@ class LabDeskApp:
         self.pre_game_brightness = None
         self.pre_camera_was_on = False
         self.pre_camera_brightness = None
-
-        # 离网确认倒计时状态与弹窗组件
-        self.is_countdown_active = False
-        self.countdown_pill = PresenceCountdownPill()
-        self.countdown_pill.confirmed.connect(self._on_presence_confirmed)
-        self.countdown_pill.timeout.connect(self._on_presence_countdown_timeout)
-        self.countdown_pill.lock_now.connect(self._on_presence_lock_now)
 
         # 智能联动监控服务 (锁屏/全屏/摄像头)
         self.session_monitor = WindowsSessionMonitor(
@@ -156,19 +144,28 @@ class LabDeskApp:
         self.flyout.setWindowIcon(self.app_icon)
         self._bind_events()
 
+        # 同步初始状态到 UI（避免后台线程早于信号绑定时漏刷新）
+        self.flyout.update_lcd_status(self.lcd.is_connected(), self.lcd.get_status_detail())
+        self.flyout.update_pomodoro(
+            self.timer_mgr.pomo_remaining_seconds,
+            self.timer_mgr.get_pomo_string(),
+            self.timer_mgr.pomo_state,
+        )
+        self.flyout.update_health(
+            self.timer_mgr.active_minutes,
+            self.timer_mgr.sedentary_target_minutes,
+        )
+
         # 任务栏托盘
         self.tray_icon = QSystemTrayIcon()
-        self.tray_icon.setIcon(create_tray_icon(is_present=True, light_on=self.light.power))
+        self.tray_icon.setIcon(create_tray_icon(light_on=self.light.power))
         self.tray_icon.setToolTip("工位中控台 (Lab Desk Console)")
         self.tray_icon.activated.connect(self._on_tray_activated)
-        self.tray_icon.messageClicked.connect(self._on_tray_message_clicked)
 
         self._build_tray_menu()
         self.tray_icon.show()
 
         # 启动后台异步监控
-        self.bt_monitor.start()
-        self.presence.start()
         self.timer_mgr.start()
         self.session_monitor.start()
         self.fullscreen_monitor.start()
@@ -177,6 +174,16 @@ class LabDeskApp:
         # 回收初始化内存
         gc.collect()
 
+    def _get_lcd_state(self) -> dict:
+        return {
+            "light_on": self.light.power,
+            "light_bri": self.light.brightness,
+            "pomo_str": self.timer_mgr.get_pomo_string(),
+            "pomo_state": self.timer_mgr.pomo_state,
+            "pomo_remaining": self.timer_mgr.pomo_remaining_seconds,
+            "pomo_total": self.timer_mgr.pomo_target_seconds,
+        }
+
     def _bind_events(self):
         # 挂灯交互
         self.flyout.light_power_changed.connect(self._on_light_power)
@@ -184,10 +191,19 @@ class LabDeskApp:
         self.flyout.light_temp_changed.connect(self._on_light_temp)
         self.flyout.light_scene_selected.connect(self._on_light_scene)
 
+        # 点阵屏交互
+        self.flyout.lcd_power_changed.connect(self._on_lcd_power)
+        self.flyout.lcd_brightness_changed.connect(self._on_lcd_brightness)
+        self.flyout.lcd_mode_selected.connect(self._on_lcd_mode)
+        self.lcd.status_changed.connect(self.flyout.update_lcd_status)
+        self.lcd.mode_changed.connect(self.flyout.update_lcd_mode)
+
         # 番茄钟与健康
-        self.flyout.pomodoro_toggled.connect(self.timer_mgr.toggle_pomodoro)
+        self.flyout.pomodoro_toggled.connect(self._on_pomo_toggled)
+        self.flyout.pomodoro_reset.connect(self._on_pomo_reset)
+        self.flyout.pomodoro_duration_delta.connect(self._on_pomo_duration_delta)
         self.flyout.water_drunk.connect(self._on_water_drunk)
-        self.timer_mgr.pomo_tick.connect(self.flyout.update_pomodoro)
+        self.timer_mgr.pomo_tick.connect(self._on_pomo_tick)
         self.timer_mgr.pomo_finished.connect(self._notify_pomo_finished)
         self.timer_mgr.health_tick.connect(self.flyout.update_health)
         self.timer_mgr.sedentary_alert.connect(self._notify_sedentary)
@@ -197,10 +213,6 @@ class LabDeskApp:
 
         # 硬件状态同步
         self.light.set_state_change_callback(self._on_light_hardware_changed)
-
-        # 异步监控回调
-        self.bt_monitor.set_callback(lambda data: QTimer.singleShot(0, lambda: self.flyout.update_bluetooth_dict(data)))
-        self.presence.set_callback(self._on_presence_changed)
 
     def _build_tray_menu(self):
         menu = QMenu()
@@ -257,10 +269,12 @@ class LabDeskApp:
         self.light.set_power(on)
         self.cfg.set("lightbar", "is_on", on, immediate_save=True)
         self._update_tray_icon()
+        self.lcd.notify_state_changed()
 
     def _on_light_brightness(self, bri: int):
         self.light.set_brightness(bri)
         self.cfg.set("lightbar", "current_brightness", bri)
+        self.lcd.notify_state_changed()
 
     def _on_light_temp(self, temp: int):
         self.light.set_color_temp(temp)
@@ -271,20 +285,33 @@ class LabDeskApp:
         self.cfg.set("lightbar", "current_brightness", bri)
         self.cfg.set("lightbar", "current_temp", temp)
         self._update_tray_icon()
+        self.lcd.notify_state_changed()
 
     def _on_light_hardware_changed(self, power: bool, bri: int, temp: int):
         self.cfg.set("lightbar", "is_on", power)
         self.cfg.set("lightbar", "current_brightness", bri)
         self.cfg.set("lightbar", "current_temp", temp)
         self._update_tray_icon()
+        self.lcd.notify_state_changed()
 
     def _update_tray_icon(self):
-        self.tray_icon.setIcon(create_tray_icon(
-            is_present=self.presence.is_present,
-            light_on=self.light.power
-        ))
+        self.tray_icon.setIcon(create_tray_icon(light_on=self.light.power))
         if hasattr(self, "act_power"):
             self.act_power.setText("关灯" if self.light.power else "开灯")
+
+    # ================= 点阵屏交互 =================
+
+    def _on_lcd_power(self, enabled: bool):
+        self.lcd.set_enabled(enabled)
+        self.cfg.set("lcd", "auto_connect", enabled, immediate_save=True)
+
+    def _on_lcd_brightness(self, bri: int):
+        self.lcd.set_brightness(bri)
+        self.cfg.set("lcd", "brightness", bri)
+
+    def _on_lcd_mode(self, mode: str):
+        self.lcd.set_mode(mode)
+        self.cfg.set("lcd", "mode", mode, immediate_save=True)
 
     # ================= 智能自动化联动 (静默优雅，杜绝通知轰炸) =================
 
@@ -351,76 +378,24 @@ class LabDeskApp:
             self.pre_camera_brightness = None
             self._update_tray_icon()
 
-    # ================= 手机离线倒计时确认与离座锁屏关灯 =================
+    # ================= 番茄钟与健康关怀 =================
 
-    def _on_presence_changed(self, is_present: bool):
-        QTimer.singleShot(0, lambda: self.flyout.update_presence(is_present))
-        self.timer_mgr.set_presence(is_present)
-        self._update_tray_icon()
+    def _on_pomo_toggled(self):
+        self.timer_mgr.toggle_pomodoro()
+        self.lcd.notify_state_changed()
 
-        if is_present:
-            # 手机重新在网，若正处于倒计时中则立即取消
-            if self.is_countdown_active:
-                self.countdown_pill.dismiss()
-                self.is_countdown_active = False
-        else:
-            # 手机不在局域网内，检查是否处于用户手动确认的免打扰期
-            if self.presence.is_snoozing():
-                return
-            if not self.is_countdown_active:
-                self.is_countdown_active = True
-                cd_sec = self.cfg.get("presence", "countdown_seconds", 30)
-                # 弹出底部悬浮交互胶囊条
-                self.countdown_pill.start_countdown(cd_sec)
-                # 发送 Windows 交互式 Toast 气泡
-                self.tray_icon.showMessage(
-                    "工位在座确认",
-                    f"未检测到手机在局域网内。如果你仍在电脑前，请点击此处保持亮灯 ({cd_sec}秒后将自动锁屏关灯)。",
-                    self.app_icon,
-                    cd_sec * 1000
-                )
+    def _on_pomo_reset(self):
+        self.timer_mgr.reset_pomodoro()
+        self.lcd.notify_state_changed()
 
-    def _on_presence_confirmed(self):
-        """用户点击确认在工位：免打扰半小时或一小时后再检测"""
-        self.is_countdown_active = False
-        snooze_min = self.cfg.get("presence", "snooze_duration_minutes", 30)
-        self.presence.snooze(snooze_min)
-        self.flyout.update_presence(True)
-        self.tray_icon.showMessage(
-            "工位状态保持",
-            f"已确认在座，将在 {snooze_min} 分钟后再次检测手机在网状态。",
-            self.app_icon,
-            3000
-        )
+    def _on_pomo_duration_delta(self, delta: int):
+        new_mins = self.timer_mgr.adjust_pomodoro_minutes(delta)
+        self.cfg.set("timer", "pomodoro_minutes", new_mins, immediate_save=True)
+        self.flyout.update_pomodoro_target(new_mins)
+        self.lcd.notify_state_changed()
 
-    def _on_presence_countdown_timeout(self):
-        """倒计时结束用户未点击：认定用户已离席，自动锁屏并关灯"""
-        self.is_countdown_active = False
-        auto_lock = self.cfg.get("presence", "auto_lock_and_turn_off", True)
-        if auto_lock:
-            # 1. 自动执行 Windows 锁屏 (Win+L)
-            try:
-                ctypes.windll.user32.LockWorkStation()
-            except Exception:
-                pass
-
-            # 2. 熄灭屏幕挂灯
-            if self.light.power:
-                self.light.set_power(False)
-
-            self.flyout.update_presence(False)
-            self._update_tray_icon()
-
-    def _on_presence_lock_now(self):
-        """用户主动点击倒计时条上的「锁屏关灯」"""
-        self.countdown_pill.dismiss()
-        self._on_presence_countdown_timeout()
-
-    def _on_tray_message_clicked(self):
-        """点击 Windows Toast 气泡：如果当前处于倒计时，直接响应确认"""
-        if self.is_countdown_active:
-            self.countdown_pill.dismiss()
-            self._on_presence_confirmed()
+    def _on_pomo_tick(self, remaining_sec: int, time_str: str, state: str):
+        self.flyout.update_pomodoro(remaining_sec, time_str, state)
 
     def _on_water_drunk(self):
         self.timer_mgr.drink_water()
@@ -434,9 +409,10 @@ class LabDeskApp:
         )
 
     def _notify_sedentary(self):
+        target = self.timer_mgr.sedentary_target_minutes
         self.tray_icon.showMessage(
             "久坐关怀提醒",
-            "你已连续在工位专注工作 50 分钟，喝口水、放松一下双眼吧！",
+            f"你已连续在工位专注工作 {target} 分钟，喝口水、放松一下双眼吧！",
             self.app_icon,
             4000
         )
@@ -446,19 +422,17 @@ class LabDeskApp:
             for k, v in items.items():
                 self.cfg.set(sec, k, v, immediate_save=True)
 
-        self.presence.update_config(
-            phone_ip=data["presence"]["phone_ip"],
-            phone_bt_name=data["presence"]["phone_bt_name"],
-            away_timeout=data["presence"]["away_timeout_seconds"]
-        )
         self.light.update_credentials(
             ip=data["lightbar"]["ip"],
             token=data["lightbar"]["token"]
         )
+        self.lcd.set_port(data["lcd"]["port"])
         self.timer_mgr.update_config(
             pomo_mins=data["timer"]["pomodoro_minutes"],
             sed_mins=data["timer"]["sedentary_reminder_minutes"]
         )
+        self.flyout.update_pomodoro_target(self.timer_mgr.pomo_target_minutes)
+        self.lcd.notify_state_changed()
         self.tray_icon.showMessage(
             "设置中心",
             "中控台联动与配置已保存并立即生效！",
@@ -467,12 +441,10 @@ class LabDeskApp:
         )
 
     def _quit_app(self):
-        self.countdown_pill.dismiss()
         self.session_monitor.stop()
         self.fullscreen_monitor.stop()
         self.camera_monitor.stop()
-        self.bt_monitor.stop()
-        self.presence.stop()
+        self.lcd.stop()
         self.timer_mgr.stop()
         self.light.close()
         QApplication.quit()

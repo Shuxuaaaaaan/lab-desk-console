@@ -1,20 +1,10 @@
 {
-  "presence": {
-    "phone_ip": "192.168.31.50",
-    "phone_bt_name": "iPhone",
-    "check_interval_seconds": 15,
-    "away_timeout_seconds": 180,
-    "countdown_seconds": 30,
-    "snooze_duration_minutes": 30,
-    "auto_lock_and_turn_off": true,
-    "auto_turn_off_light": true
-  },
   "lightbar": {
     "ip": "192.168.1.237",
     "token": "09b3e686cec1bdb29dd6baa842ded2a0",
     "did": "976172954",
     "model": "yeelink.light.lamp22",
-    "current_brightness": 100,
+    "current_brightness": 85,
     "current_temp": 5000,
     "is_on": true,
     "presets": {
@@ -36,28 +26,21 @@
       }
     }
   },
+  "lcd": {
+    "port": "AUTO",
+    "auto_connect": true,
+    "brightness": 80,
+    "mode": "clock"
+  },
   "automation": {
     "screen_lock_sync": true,
     "fullscreen_game_sync": true,
     "camera_sync": true,
-    "presence_auto_light": true,
     "fullscreen_dim_brightness": 25,
     "camera_fill_brightness": 100
-  },
-  "bluetooth": {
-    "check_interval_seconds": 300,
-    "low_battery_threshold": 20
   },
   "timer": {
     "pomodoro_minutes": 25,
     "sedentary_reminder_minutes": 50
-  },
-  "server": {
-    "host": "192.168.31.100",
-    "port": 22,
-    "username": "shuxuan",
-    "key_path": "",
-    "password": "",
-    "check_interval_seconds": 10
   }
 }

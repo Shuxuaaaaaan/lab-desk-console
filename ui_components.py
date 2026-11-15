@@ -42,6 +42,11 @@ QPushButton.scene-btn:hover {
 QPushButton.scene-btn:pressed {
     background-color: rgba(255, 255, 255, 0.08);
 }
+QPushButton.scene-btn[active="true"] {
+    background-color: rgba(37, 99, 235, 0.28);
+    border-color: rgba(59, 130, 246, 0.7);
+    color: #ffffff;
+}
 
 /* 齿轮图标按钮 */
 QPushButton.icon-btn {
@@ -139,47 +144,6 @@ class CardContainer(QWidget):
                 border-radius: 12px;
             }
         """)
-
-
-class DevicePill(QWidget):
-    """
-    外设电量单项胶囊小组件（摒弃 Emoji，纯文字排版 + 状态色彩）
-    """
-    def __init__(self, category_name: str, parent=None):
-        super().__init__(parent)
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self.setStyleSheet("""
-            DevicePill {
-                background-color: rgba(255, 255, 255, 0.035);
-                border: 1px solid rgba(255, 255, 255, 0.06);
-                border-radius: 8px;
-            }
-        """)
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(8, 6, 8, 6)
-        layout.setSpacing(4)
-
-        self.lbl_title = QLabel(category_name)
-        self.lbl_title.setStyleSheet("font-size: 11px; color: #94a3b8; font-weight: 500;")
-
-        self.lbl_val = QLabel("未连接")
-        self.lbl_val.setStyleSheet("font-size: 11px; font-family: Consolas, monospace; color: #64748b; font-weight: 600;")
-        self.lbl_val.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-
-        layout.addWidget(self.lbl_title)
-        layout.addStretch()
-        layout.addWidget(self.lbl_val)
-
-    def set_status(self, battery: int = None, connected: bool = True):
-        if not connected or battery is None:
-            self.lbl_val.setText("未连接")
-            self.lbl_val.setStyleSheet("font-size: 11px; font-family: Consolas, monospace; color: #64748b;")
-        else:
-            self.lbl_val.setText(f"{battery}%")
-            if battery <= 20:
-                self.lbl_val.setStyleSheet("font-size: 11px; font-family: Consolas, monospace; color: #f59e0b; font-weight: 600;")
-            else:
-                self.lbl_val.setStyleSheet("font-size: 11px; font-family: Consolas, monospace; color: #f1f5f9; font-weight: 600;")
 
 
 class SwitchToggle(QWidget):
