@@ -82,6 +82,9 @@ class TimerManager(QObject):
         self._emit_pomo()
         self.health_tick.emit(self.active_minutes, self.sedentary_target_minutes)
 
+    def set_focus_minutes(self, mins: int) -> int:
+        return self.adjust_focus_minutes(int(mins) - self.focus_target_minutes)
+
     def adjust_focus_minutes(self, delta: int) -> int:
         old_target_sec = self.focus_target_minutes * 60
         new_mins = max(self.MIN_FOCUS_MINUTES, min(self.MAX_FOCUS_MINUTES, self.focus_target_minutes + int(delta)))
@@ -95,6 +98,9 @@ class TimerManager(QObject):
         self._emit_pomo()
         return new_mins
 
+    def set_break_minutes(self, mins: int) -> int:
+        return self.adjust_break_minutes(int(mins) - self.break_target_minutes)
+
     def adjust_break_minutes(self, delta: int) -> int:
         old_target_sec = self.break_target_minutes * 60
         new_mins = max(self.MIN_BREAK_MINUTES, min(self.MAX_BREAK_MINUTES, self.break_target_minutes + int(delta)))
@@ -107,6 +113,9 @@ class TimerManager(QObject):
                 self.pomo_remaining_seconds = max(60, min(self.MAX_BREAK_MINUTES * 60, self.pomo_remaining_seconds + diff))
         self._emit_pomo()
         return new_mins
+
+    def set_sedentary_minutes(self, mins: int) -> int:
+        return self.adjust_sedentary_minutes(int(mins) - self.sedentary_target_minutes)
 
     def adjust_sedentary_minutes(self, delta: int) -> int:
         new_mins = max(self.MIN_SED_MINUTES, min(self.MAX_SED_MINUTES, self.sedentary_target_minutes + int(delta)))

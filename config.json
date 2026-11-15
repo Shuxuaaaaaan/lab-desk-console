@@ -28,9 +28,10 @@
   },
   "lcd": {
     "port": "AUTO",
-    "auto_connect": true,
-    "brightness": 78,
-    "mode": "off"
+    "power": true,
+    "auto_brightness": true,
+    "brightness": 85,
+    "mode": "clock"
   },
   "automation": {
     "screen_lock_sync": true,

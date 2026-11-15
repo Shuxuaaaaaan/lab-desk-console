@@ -5,15 +5,16 @@ from PyQt6.QtWidgets import (
 )
 
 from ui_components import (
-    DARK_STYLE, CardContainer, SwitchToggle, ModernSlider
+    DARK_STYLE, CardContainer, DurationChip, SwitchToggle, ModernSlider
 )
 
 
 class ConsoleFlyout(QWidget):
     """
-    320px 极简工位中控台悬浮窗
-    - 模块：1. 屏幕挂灯 | 2. 128×64 点阵屏幕 | 3. 定时提醒（可调时长 / 暂停继续 / 重置）
-    - 支持任意拖拽、淡入淡出动画、右上角设置切换与关闭按钮
+    344px 极简工位中控台悬浮窗
+    1. 屏幕挂灯：开关、亮度、色温与 4 组预设
+    2. 点阵屏幕：开关即息屏、Auto 自动背光（跟随挂灯亮度）、显示模式切换，未连接全置灰禁用
+    3. 定时提醒：两行清晰结构——循环番茄钟（学习/休息）+ 久坐提醒（点击/滚轮可调）
     """
 
     light_power_changed = pyqtSignal(bool)
@@ -22,14 +23,15 @@ class ConsoleFlyout(QWidget):
     light_scene_selected = pyqtSignal(int, int)
 
     lcd_power_changed = pyqtSignal(bool)
+    lcd_auto_brightness_changed = pyqtSignal(bool)
     lcd_brightness_changed = pyqtSignal(int)
     lcd_mode_selected = pyqtSignal(str)
 
     pomodoro_toggled = pyqtSignal()
     pomodoro_reset = pyqtSignal()
-    pomodoro_focus_delta = pyqtSignal(int)
-    pomodoro_break_delta = pyqtSignal(int)
-    sedentary_delta = pyqtSignal(int)
+    pomodoro_focus_changed = pyqtSignal(int)
+    pomodoro_break_changed = pyqtSignal(int)
+    sedentary_changed = pyqtSignal(int)
     water_drunk = pyqtSignal()
 
     settings_saved = pyqtSignal(dict)
@@ -40,6 +42,8 @@ class ConsoleFlyout(QWidget):
         self._drag_pos = None
         self._user_moved = False
         self._lcd_mode_buttons = {}
+        self._lcd_auto_brightness = True
+        self._lcd_connected = False
 
         self.setWindowFlags(
             Qt.WindowType.FramelessWindowHint |
@@ -47,7 +51,7 @@ class ConsoleFlyout(QWidget):
             Qt.WindowType.WindowStaysOnTopHint
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-        self.setFixedWidth(320)
+        self.setFixedWidth(344)
         self.setStyleSheet(DARK_STYLE)
 
         self._anim = QPropertyAnimation(self, b"windowOpacity", self)
@@ -89,14 +93,14 @@ class ConsoleFlyout(QWidget):
 
         container_layout = QVBoxLayout(self.container)
         container_layout.setContentsMargins(12, 10, 12, 12)
-        container_layout.setSpacing(8)
+        container_layout.setSpacing(10)
 
-        # ================= 1. 顶部 Header =================
+        # ================= 顶部 Header =================
         header_layout = QHBoxLayout()
-        header_layout.setContentsMargins(2, 2, 2, 2)
+        header_layout.setContentsMargins(2, 2, 2, 0)
 
         title_lbl = QLabel("工位中控台")
-        title_lbl.setStyleSheet("color: #f1f5f9; font-size: 13px; font-weight: 600;")
+        title_lbl.setStyleSheet("color: #f8fafc; font-size: 13px; font-weight: 600; letter-spacing: 0.3px;")
         header_layout.addWidget(title_lbl)
         header_layout.addStretch()
 
@@ -114,16 +118,15 @@ class ConsoleFlyout(QWidget):
         self.btn_close.setProperty("class", "icon-btn")
         self.btn_close.setFixedSize(26, 26)
         self.btn_close.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_close.setToolTip("关闭面板 (可在托盘重新打开)")
+        self.btn_close.setToolTip("关闭面板")
         self.btn_close.clicked.connect(self.smooth_hide)
 
         btn_box.addWidget(self.btn_gear)
         btn_box.addWidget(self.btn_close)
         header_layout.addLayout(btn_box)
-
         container_layout.addLayout(header_layout)
 
-        # ================= 2. 页面堆栈容器 =================
+        # ================= 页面堆栈容器 =================
         self.stack = QStackedWidget(self)
         self.main_view = self._build_main_view()
         self.settings_view = self._build_settings_view()
@@ -140,12 +143,12 @@ class ConsoleFlyout(QWidget):
         view = QWidget()
         layout = QVBoxLayout(view)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(8)
+        layout.setSpacing(9)
 
         # ---- 卡片 1: 屏幕挂灯 ----
         card_light = CardContainer()
         c1_layout = QVBoxLayout(card_light)
-        c1_layout.setContentsMargins(10, 8, 10, 8)
+        c1_layout.setContentsMargins(12, 10, 12, 10)
         c1_layout.setSpacing(6)
 
         c1_header = QHBoxLayout()
@@ -159,7 +162,6 @@ class ConsoleFlyout(QWidget):
         c1_header.addWidget(self.light_switch)
         c1_layout.addLayout(c1_header)
 
-        # 亮度行
         bri_box = QVBoxLayout()
         bri_box.setSpacing(2)
         bri_title_box = QHBoxLayout()
@@ -179,7 +181,6 @@ class ConsoleFlyout(QWidget):
         bri_box.addWidget(self.slider_bri)
         c1_layout.addLayout(bri_box)
 
-        # 色温行 (100K 步进)
         temp_box = QVBoxLayout()
         temp_box.setSpacing(2)
         temp_title_box = QHBoxLayout()
@@ -199,9 +200,8 @@ class ConsoleFlyout(QWidget):
         temp_box.addWidget(self.slider_temp)
         c1_layout.addLayout(temp_box)
 
-        # 四大预设按钮
         preset_box = QHBoxLayout()
-        preset_box.setSpacing(5)
+        preset_box.setSpacing(6)
         presets = [("工作", 85, 5000), ("学习", 100, 4000), ("娱乐", 30, 3000), ("休息", 15, 2700)]
         for label, b, t in presets:
             btn = QPushButton(label)
@@ -216,55 +216,60 @@ class ConsoleFlyout(QWidget):
         # ---- 卡片 2: 128×64 点阵屏幕 ----
         card_lcd = CardContainer()
         c2_layout = QVBoxLayout(card_lcd)
-        c2_layout.setContentsMargins(10, 8, 10, 8)
-        c2_layout.setSpacing(6)
+        c2_layout.setContentsMargins(12, 10, 12, 10)
+        c2_layout.setSpacing(7)
 
         c2_header = QHBoxLayout()
-        c2_header.setSpacing(6)
-        lbl_lcd_title = QLabel("点阵屏幕")
-        lbl_lcd_title.setStyleSheet("font-size: 12px; font-weight: 600; color: #f8fafc;")
-
-        self.lbl_lcd_status = QLabel("未连接")
-        self.lbl_lcd_status.setStyleSheet("font-size: 10px; color: #64748b;")
+        self.lbl_lcd_title = QLabel("点阵屏幕")
+        self.lbl_lcd_title.setStyleSheet("font-size: 12px; font-weight: 600; color: #f8fafc;")
 
         self.lcd_switch = SwitchToggle(checked=True)
-        self.lcd_switch.setToolTip("启用/断开点阵屏串口（断开可释放串口给上位机）")
+        self.lcd_switch.setToolTip("点阵屏开关（关闭即息屏）")
         self.lcd_switch.toggled.connect(self.lcd_power_changed.emit)
 
-        c2_header.addWidget(lbl_lcd_title)
-        c2_header.addWidget(self.lbl_lcd_status)
+        c2_header.addWidget(self.lbl_lcd_title)
         c2_header.addStretch()
         c2_header.addWidget(self.lcd_switch)
         c2_layout.addLayout(c2_header)
 
-        # 背光调节行
+        # 背光调节行 + Auto 开关
         lcd_bri_box = QVBoxLayout()
         lcd_bri_box.setSpacing(2)
         lcd_bri_title = QHBoxLayout()
+        lcd_bri_title.setSpacing(6)
         lbl_lcd_bri = QLabel("背光")
         lbl_lcd_bri.setStyleSheet("font-size: 11px; color: #94a3b8;")
-        self.lbl_lcd_bri_val = QLabel("80%")
+
+        self.btn_lcd_auto = QPushButton("Auto")
+        self.btn_lcd_auto.setProperty("class", "pill-toggle")
+        self.btn_lcd_auto.setProperty("active", "true")
+        self.btn_lcd_auto.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_lcd_auto.setToolTip("开启后点阵屏背光自动跟随屏幕挂灯亮度")
+        self.btn_lcd_auto.clicked.connect(self._toggle_lcd_auto)
+
+        self.lbl_lcd_bri_val = QLabel("85%")
         self.lbl_lcd_bri_val.setStyleSheet("font-size: 11px; font-family: Consolas, monospace; color: #cbd5e1;")
+
         lcd_bri_title.addWidget(lbl_lcd_bri)
         lcd_bri_title.addStretch()
+        lcd_bri_title.addWidget(self.btn_lcd_auto)
         lcd_bri_title.addWidget(self.lbl_lcd_bri_val)
 
         self.slider_lcd_bri = ModernSlider(0, 100, step=1, is_temp=False)
-        self.slider_lcd_bri.setValue(80)
+        self.slider_lcd_bri.setValue(85)
         self.slider_lcd_bri.valueChanged.connect(self._on_lcd_bri_slider)
 
         lcd_bri_box.addLayout(lcd_bri_title)
         lcd_bri_box.addWidget(self.slider_lcd_bri)
         c2_layout.addLayout(lcd_bri_box)
 
-        # 点阵屏显示模式切换按钮
+        # 显示内容切换按钮 (无息屏按钮)
         mode_row = QHBoxLayout()
-        mode_row.setSpacing(5)
+        mode_row.setSpacing(6)
         lcd_modes = [
             ("时钟", "clock"),
             ("状态", "stats"),
             ("番茄", "pomo"),
-            ("息屏", "off"),
         ]
         self._lcd_mode_buttons = {}
         for label, mode_key in lcd_modes:
@@ -279,108 +284,73 @@ class ConsoleFlyout(QWidget):
 
         layout.addWidget(card_lcd)
 
-        # ---- 卡片 3: 定时提醒 (两行: 第一行循环番茄钟, 第二行久坐提醒) ----
+        # ---- 卡片 3: 定时提醒 (干净清晰的两行结构) ----
         card_timer = CardContainer()
         c3_layout = QVBoxLayout(card_timer)
-        c3_layout.setContentsMargins(10, 8, 10, 8)
-        c3_layout.setSpacing(6)
+        c3_layout.setContentsMargins(12, 10, 12, 10)
+        c3_layout.setSpacing(8)
 
         lbl_timer_title = QLabel("定时提醒")
         lbl_timer_title.setStyleSheet("font-size: 12px; font-weight: 600; color: #f8fafc;")
         c3_layout.addWidget(lbl_timer_title)
 
-        # -- 第一行：循环番茄钟 (学习 <-> 休息) --
-        pomo_top = QHBoxLayout()
-        pomo_top.setSpacing(6)
+        # 第一行：循环番茄钟
+        pomo_block = QVBoxLayout()
+        pomo_block.setSpacing(6)
+
+        pomo_main_row = QHBoxLayout()
+        pomo_main_row.setSpacing(8)
 
         self.lbl_pomo_time = QLabel("30:00")
-        self.lbl_pomo_time.setStyleSheet("font-size: 14px; font-family: Consolas, monospace; font-weight: 700; color: #f8fafc;")
+        self.lbl_pomo_time.setStyleSheet(
+            "font-size: 18px; font-family: Consolas, monospace; font-weight: 700; color: #f8fafc;"
+        )
+
         self.lbl_pomo_sub = QLabel("学习 · 待机")
-        self.lbl_pomo_sub.setStyleSheet("font-size: 10px; color: #64748b;")
+        self.lbl_pomo_sub.setStyleSheet("font-size: 11px; color: #64748b; font-weight: 500;")
 
         self.btn_pomo = QPushButton("开始")
-        self.btn_pomo.setFixedSize(38, 24)
+        self.btn_pomo.setFixedSize(44, 25)
         self.btn_pomo.setStyleSheet(
-            "background: rgba(244, 63, 94, 0.18); border: 1px solid rgba(244, 63, 94, 0.3); "
-            "border-radius: 6px; font-size: 11px; font-weight: 600; color: #fda4af;"
+            "background: rgba(244, 63, 94, 0.18); border: 1px solid rgba(244, 63, 94, 0.35); "
+            "border-radius: 7px; font-size: 11px; font-weight: 600; color: #fda4af;"
         )
         self.btn_pomo.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_pomo.clicked.connect(self.pomodoro_toggled.emit)
 
         self.btn_pomo_reset = QPushButton("重置")
         self.btn_pomo_reset.setProperty("class", "sub-btn")
-        self.btn_pomo_reset.setFixedSize(38, 24)
-        self.btn_pomo_reset.setStyleSheet("padding: 0; font-size: 11px;")
+        self.btn_pomo_reset.setFixedSize(44, 25)
         self.btn_pomo_reset.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_pomo_reset.setToolTip("重置为本轮学习起点")
+        self.btn_pomo_reset.setToolTip("重置当前循环番茄钟")
         self.btn_pomo_reset.clicked.connect(self.pomodoro_reset.emit)
 
-        pomo_top.addWidget(self.lbl_pomo_time)
-        pomo_top.addWidget(self.lbl_pomo_sub)
-        pomo_top.addStretch()
-        pomo_top.addWidget(self.btn_pomo)
-        pomo_top.addWidget(self.btn_pomo_reset)
-        c3_layout.addLayout(pomo_top)
+        pomo_main_row.addWidget(self.lbl_pomo_time)
+        pomo_main_row.addWidget(self.lbl_pomo_sub)
+        pomo_main_row.addStretch()
+        pomo_main_row.addWidget(self.btn_pomo)
+        pomo_main_row.addWidget(self.btn_pomo_reset)
+        pomo_block.addLayout(pomo_main_row)
 
-        pomo_cfg_row = QHBoxLayout()
-        pomo_cfg_row.setSpacing(4)
+        pomo_chip_row = QHBoxLayout()
+        pomo_chip_row.setSpacing(6)
 
-        lbl_f_tag = QLabel("学习")
-        lbl_f_tag.setStyleSheet("font-size: 10px; color: #94a3b8;")
-        self.btn_focus_minus = QPushButton("-")
-        self.btn_focus_minus.setProperty("class", "sub-btn")
-        self.btn_focus_minus.setFixedSize(18, 18)
-        self.btn_focus_minus.setStyleSheet("padding: 0; font-size: 11px; font-weight: 600;")
-        self.btn_focus_minus.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_focus_minus.setToolTip("学习时长 -5 分钟")
-        self.btn_focus_minus.clicked.connect(lambda: self.pomodoro_focus_delta.emit(-5))
+        self.chip_focus = DurationChip("学习", 30, 1, 180, [15, 25, 30, 45, 60], step=5)
+        self.chip_focus.value_changed.connect(self.pomodoro_focus_changed.emit)
 
-        self.lbl_focus_target = QLabel("30m")
-        self.lbl_focus_target.setFixedWidth(28)
-        self.lbl_focus_target.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.lbl_focus_target.setStyleSheet("font-size: 10px; font-family: Consolas, monospace; color: #cbd5e1;")
+        self.chip_break = DurationChip("休息", 10, 1, 60, [5, 10, 15, 20], step=5)
+        self.chip_break.value_changed.connect(self.pomodoro_break_changed.emit)
 
-        self.btn_focus_plus = QPushButton("+")
-        self.btn_focus_plus.setProperty("class", "sub-btn")
-        self.btn_focus_plus.setFixedSize(18, 18)
-        self.btn_focus_plus.setStyleSheet("padding: 0; font-size: 11px; font-weight: 600;")
-        self.btn_focus_plus.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_focus_plus.setToolTip("学习时长 +5 分钟")
-        self.btn_focus_plus.clicked.connect(lambda: self.pomodoro_focus_delta.emit(5))
+        lbl_cycle_hint = QLabel("循环切换")
+        lbl_cycle_hint.setStyleSheet("font-size: 10px; color: #475569;")
 
-        lbl_b_tag = QLabel("休息")
-        lbl_b_tag.setStyleSheet("font-size: 10px; color: #94a3b8;")
-        self.btn_break_minus = QPushButton("-")
-        self.btn_break_minus.setProperty("class", "sub-btn")
-        self.btn_break_minus.setFixedSize(18, 18)
-        self.btn_break_minus.setStyleSheet("padding: 0; font-size: 11px; font-weight: 600;")
-        self.btn_break_minus.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_break_minus.setToolTip("休息时长 -5 分钟")
-        self.btn_break_minus.clicked.connect(lambda: self.pomodoro_break_delta.emit(-5))
+        pomo_chip_row.addWidget(self.chip_focus)
+        pomo_chip_row.addWidget(self.chip_break)
+        pomo_chip_row.addStretch()
+        pomo_chip_row.addWidget(lbl_cycle_hint)
+        pomo_block.addLayout(pomo_chip_row)
 
-        self.lbl_break_target = QLabel("10m")
-        self.lbl_break_target.setFixedWidth(28)
-        self.lbl_break_target.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.lbl_break_target.setStyleSheet("font-size: 10px; font-family: Consolas, monospace; color: #cbd5e1;")
-
-        self.btn_break_plus = QPushButton("+")
-        self.btn_break_plus.setProperty("class", "sub-btn")
-        self.btn_break_plus.setFixedSize(18, 18)
-        self.btn_break_plus.setStyleSheet("padding: 0; font-size: 11px; font-weight: 600;")
-        self.btn_break_plus.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_break_plus.setToolTip("休息时长 +5 分钟")
-        self.btn_break_plus.clicked.connect(lambda: self.pomodoro_break_delta.emit(5))
-
-        pomo_cfg_row.addWidget(lbl_f_tag)
-        pomo_cfg_row.addWidget(self.btn_focus_minus)
-        pomo_cfg_row.addWidget(self.lbl_focus_target)
-        pomo_cfg_row.addWidget(self.btn_focus_plus)
-        pomo_cfg_row.addStretch()
-        pomo_cfg_row.addWidget(lbl_b_tag)
-        pomo_cfg_row.addWidget(self.btn_break_minus)
-        pomo_cfg_row.addWidget(self.lbl_break_target)
-        pomo_cfg_row.addWidget(self.btn_break_plus)
-        c3_layout.addLayout(pomo_cfg_row)
+        c3_layout.addLayout(pomo_block)
 
         h_line = QFrame()
         h_line.setFrameShape(QFrame.Shape.HLine)
@@ -388,52 +358,37 @@ class ConsoleFlyout(QWidget):
         h_line.setStyleSheet("background-color: rgba(255, 255, 255, 0.08); border: none;")
         c3_layout.addWidget(h_line)
 
-        # -- 第二行：久坐提醒 --
+        # 第二行：久坐提醒
         sed_row = QHBoxLayout()
-        sed_row.setSpacing(5)
+        sed_row.setSpacing(8)
 
+        sed_left = QHBoxLayout()
+        sed_left.setSpacing(6)
         self.lbl_sedentary_val = QLabel("0 / 50m")
-        self.lbl_sedentary_val.setStyleSheet("font-size: 12px; font-family: Consolas, monospace; font-weight: 600; color: #cbd5e1;")
+        self.lbl_sedentary_val.setStyleSheet(
+            "font-size: 14px; font-family: Consolas, monospace; font-weight: 600; color: #e2e8f0;"
+        )
         self.lbl_sedentary_sub = QLabel("久坐")
-        self.lbl_sedentary_sub.setStyleSheet("font-size: 10px; color: #64748b;")
+        self.lbl_sedentary_sub.setStyleSheet("font-size: 11px; color: #64748b;")
+        sed_left.addWidget(self.lbl_sedentary_val)
+        sed_left.addWidget(self.lbl_sedentary_sub)
 
-        self.btn_sed_minus = QPushButton("-")
-        self.btn_sed_minus.setProperty("class", "sub-btn")
-        self.btn_sed_minus.setFixedSize(18, 18)
-        self.btn_sed_minus.setStyleSheet("padding: 0; font-size: 11px; font-weight: 600;")
-        self.btn_sed_minus.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_sed_minus.setToolTip("久坐阈值 -5 分钟")
-        self.btn_sed_minus.clicked.connect(lambda: self.sedentary_delta.emit(-5))
-
-        self.lbl_sed_target = QLabel("50m")
-        self.lbl_sed_target.setFixedWidth(28)
-        self.lbl_sed_target.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.lbl_sed_target.setStyleSheet("font-size: 10px; font-family: Consolas, monospace; color: #cbd5e1;")
-
-        self.btn_sed_plus = QPushButton("+")
-        self.btn_sed_plus.setProperty("class", "sub-btn")
-        self.btn_sed_plus.setFixedSize(18, 18)
-        self.btn_sed_plus.setStyleSheet("padding: 0; font-size: 11px; font-weight: 600;")
-        self.btn_sed_plus.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_sed_plus.setToolTip("久坐阈值 +5 分钟")
-        self.btn_sed_plus.clicked.connect(lambda: self.sedentary_delta.emit(5))
+        self.chip_sedentary = DurationChip("提醒", 50, 10, 240, [30, 45, 50, 60, 90], step=5)
+        self.chip_sedentary.value_changed.connect(self.sedentary_changed.emit)
 
         self.btn_water = QPushButton("喝水")
-        self.btn_water.setFixedSize(38, 24)
+        self.btn_water.setFixedSize(44, 25)
         self.btn_water.setStyleSheet(
-            "background: rgba(59, 130, 246, 0.18); border: 1px solid rgba(59, 130, 246, 0.3); "
-            "border-radius: 6px; font-size: 11px; font-weight: 600; color: #93c5fd;"
+            "background: rgba(59, 130, 246, 0.18); border: 1px solid rgba(59, 130, 246, 0.35); "
+            "border-radius: 7px; font-size: 11px; font-weight: 600; color: #93c5fd;"
         )
         self.btn_water.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_water.setToolTip("记录喝水并重置久坐计时")
         self.btn_water.clicked.connect(self.water_drunk.emit)
 
-        sed_row.addWidget(self.lbl_sedentary_val)
-        sed_row.addWidget(self.lbl_sedentary_sub)
+        sed_row.addLayout(sed_left)
         sed_row.addStretch()
-        sed_row.addWidget(self.btn_sed_minus)
-        sed_row.addWidget(self.lbl_sed_target)
-        sed_row.addWidget(self.btn_sed_plus)
+        sed_row.addWidget(self.chip_sedentary)
         sed_row.addWidget(self.btn_water)
         c3_layout.addLayout(sed_row)
 
@@ -450,7 +405,7 @@ class ConsoleFlyout(QWidget):
 
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
-        scroll.setFixedHeight(290)
+        scroll.setFixedHeight(310)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         scroll.setStyleSheet("""
@@ -512,7 +467,7 @@ class ConsoleFlyout(QWidget):
 
         c_layout.addWidget(card_auto)
 
-        # 2. 挂灯与点阵屏参数
+        # 2. 硬件连接配置
         card_hw = CardContainer()
         chw_layout = QVBoxLayout(card_hw)
         chw_layout.setContentsMargins(10, 8, 10, 8)
@@ -533,7 +488,7 @@ class ConsoleFlyout(QWidget):
         chw_layout.addWidget(self.in_lcd_port)
         c_layout.addWidget(card_hw)
 
-        # 3. 定时提醒默认值
+        # 3. 定时提醒默认时长
         card_t = CardContainer()
         ct_layout = QVBoxLayout(card_t)
         ct_layout.setContentsMargins(10, 8, 10, 8)
@@ -634,8 +589,15 @@ class ConsoleFlyout(QWidget):
         self.lbl_temp_val.setText(f"{temp}K")
         self.light_scene_selected.emit(bri, temp)
 
+    def _toggle_lcd_auto(self):
+        self.set_lcd_auto_brightness(not self._lcd_auto_brightness)
+        self.lcd_auto_brightness_changed.emit(self._lcd_auto_brightness)
+
     def _on_lcd_bri_slider(self, val: int):
         self.lbl_lcd_bri_val.setText(f"{val}%")
+        if self._lcd_auto_brightness:
+            self.set_lcd_auto_brightness(False)
+            self.lcd_auto_brightness_changed.emit(False)
         self.lcd_brightness_changed.emit(val)
 
     def _select_lcd_mode(self, mode: str):
@@ -660,16 +622,15 @@ class ConsoleFlyout(QWidget):
         self.lbl_temp_val.setText(f"{temp}K")
 
         # 点阵屏配置
-        lcd_auto = self.cfg.get("lcd", "auto_connect", True)
-        lcd_bri = self.cfg.get("lcd", "brightness", 80)
+        lcd_power = self.cfg.get("lcd", "power", True)
+        lcd_auto_bri = self.cfg.get("lcd", "auto_brightness", True)
+        lcd_bri = bri if lcd_auto_bri else self.cfg.get("lcd", "brightness", 80)
         lcd_mode = self.cfg.get("lcd", "mode", "clock")
         self.lcd_switch.blockSignals(True)
-        self.lcd_switch.setChecked(lcd_auto)
+        self.lcd_switch.setChecked(lcd_power)
         self.lcd_switch.blockSignals(False)
-        self.slider_lcd_bri.blockSignals(True)
-        self.slider_lcd_bri.setValue(lcd_bri)
-        self.slider_lcd_bri.blockSignals(False)
-        self.lbl_lcd_bri_val.setText(f"{lcd_bri}%")
+        self.set_lcd_auto_brightness(lcd_auto_bri)
+        self.sync_lcd_brightness_display(lcd_bri)
         self.update_lcd_mode(lcd_mode)
 
         # 智能联动配置
@@ -691,9 +652,7 @@ class ConsoleFlyout(QWidget):
         self.in_pomo_focus_mins.setText(str(focus_mins))
         self.in_pomo_break_mins.setText(str(break_mins))
         self.in_sed_mins.setText(str(sed_mins))
-        self.lbl_focus_target.setText(f"{focus_mins}m")
-        self.lbl_break_target.setText(f"{break_mins}m")
-        self.lbl_sed_target.setText(f"{sed_mins}m")
+        self.update_timer_targets(focus_mins, break_mins, sed_mins)
 
     def _save_and_return(self):
         data = {
@@ -721,16 +680,36 @@ class ConsoleFlyout(QWidget):
         self._toggle_view()
 
     # ================= 状态刷新接口 =================
-    def update_lcd_status(self, connected: bool, detail: str):
-        if connected:
-            self.lbl_lcd_status.setText(f"● {detail}")
-            self.lbl_lcd_status.setStyleSheet("font-size: 10px; color: #10b981; font-weight: 600;")
-        else:
-            self.lbl_lcd_status.setText(detail or "未连接")
-            self.lbl_lcd_status.setStyleSheet("font-size: 10px; color: #64748b;")
+    def update_lcd_status(self, connected: bool, detail: str = ""):
+        self._lcd_connected = bool(connected)
+        self.lcd_switch.setEnabled(connected)
+        self.btn_lcd_auto.setEnabled(connected)
+        self.slider_lcd_bri.setEnabled(connected)
+        for btn in self._lcd_mode_buttons.values():
+            btn.setEnabled(connected)
+        self.lbl_lcd_title.setStyleSheet(
+            "font-size: 12px; font-weight: 600; color: #f8fafc;"
+            if connected else
+            "font-size: 12px; font-weight: 600; color: #64748b;"
+        )
+
+    def set_lcd_auto_brightness(self, enabled: bool):
+        self._lcd_auto_brightness = bool(enabled)
+        self.btn_lcd_auto.setProperty("active", "true" if self._lcd_auto_brightness else "false")
+        self.btn_lcd_auto.style().unpolish(self.btn_lcd_auto)
+        self.btn_lcd_auto.style().polish(self.btn_lcd_auto)
+
+    def sync_lcd_brightness_display(self, val: int):
+        val = max(0, min(100, int(val)))
+        self.slider_lcd_bri.blockSignals(True)
+        self.slider_lcd_bri.setValue(val)
+        self.slider_lcd_bri.blockSignals(False)
+        self.lbl_lcd_bri_val.setText(f"{val}%")
 
     def update_lcd_mode(self, mode: str):
         mode = (mode or "clock").lower()
+        if mode not in self._lcd_mode_buttons:
+            mode = "clock"
         for key, btn in self._lcd_mode_buttons.items():
             is_active = key == mode
             btn.setProperty("active", "true" if is_active else "false")
@@ -738,9 +717,9 @@ class ConsoleFlyout(QWidget):
             btn.style().polish(btn)
 
     def update_timer_targets(self, focus_mins: int, break_mins: int, sed_mins: int):
-        self.lbl_focus_target.setText(f"{focus_mins}m")
-        self.lbl_break_target.setText(f"{break_mins}m")
-        self.lbl_sed_target.setText(f"{sed_mins}m")
+        self.chip_focus.set_value(focus_mins)
+        self.chip_break.set_value(break_mins)
+        self.chip_sedentary.set_value(sed_mins)
 
     def update_pomodoro(self, remaining_sec: int, time_str: str, state: str, phase: str = "focus", target_sec: int = 1800):
         self.lbl_pomo_time.setText(time_str)
@@ -749,34 +728,34 @@ class ConsoleFlyout(QWidget):
             self.btn_pomo.setText("暂停")
             self.btn_pomo.setStyleSheet(
                 "background: rgba(244, 63, 94, 0.35); border: 1px solid rgba(244, 63, 94, 0.6); "
-                "border-radius: 6px; font-size: 11px; font-weight: 600; color: #ffffff;"
+                "border-radius: 7px; font-size: 11px; font-weight: 600; color: #ffffff;"
             )
             sub_color = "#10b981" if phase == "break" else "#f43f5e"
             self.lbl_pomo_sub.setText(f"{phase_cn} · 进行中")
-            self.lbl_pomo_sub.setStyleSheet(f"font-size: 10px; color: {sub_color}; font-weight: 600;")
+            self.lbl_pomo_sub.setStyleSheet(f"font-size: 11px; color: {sub_color}; font-weight: 600;")
         elif state == "paused":
             self.btn_pomo.setText("继续")
             self.btn_pomo.setStyleSheet(
                 "background: rgba(245, 158, 11, 0.25); border: 1px solid rgba(245, 158, 11, 0.5); "
-                "border-radius: 6px; font-size: 11px; font-weight: 600; color: #fcd34d;"
+                "border-radius: 7px; font-size: 11px; font-weight: 600; color: #fcd34d;"
             )
             self.lbl_pomo_sub.setText(f"{phase_cn} · 已暂停")
-            self.lbl_pomo_sub.setStyleSheet("font-size: 10px; color: #f59e0b; font-weight: 600;")
+            self.lbl_pomo_sub.setStyleSheet("font-size: 11px; color: #f59e0b; font-weight: 600;")
         else:
             self.btn_pomo.setText("开始")
             self.btn_pomo.setStyleSheet(
-                "background: rgba(244, 63, 94, 0.18); border: 1px solid rgba(244, 63, 94, 0.3); "
-                "border-radius: 6px; font-size: 11px; font-weight: 600; color: #fda4af;"
+                "background: rgba(244, 63, 94, 0.18); border: 1px solid rgba(244, 63, 94, 0.35); "
+                "border-radius: 7px; font-size: 11px; font-weight: 600; color: #fda4af;"
             )
             self.lbl_pomo_sub.setText(f"{phase_cn} · 待机")
-            self.lbl_pomo_sub.setStyleSheet("font-size: 10px; color: #64748b;")
+            self.lbl_pomo_sub.setStyleSheet("font-size: 11px; color: #64748b; font-weight: 500;")
 
     def update_health(self, active_mins: int, target_mins: int):
         self.lbl_sedentary_val.setText(f"{active_mins} / {target_mins}m")
-        self.lbl_sed_target.setText(f"{target_mins}m")
+        self.chip_sedentary.set_value(target_mins)
         if active_mins >= target_mins:
             self.lbl_sedentary_sub.setText("该活动了!")
-            self.lbl_sedentary_sub.setStyleSheet("font-size: 10px; color: #f59e0b; font-weight: 600;")
+            self.lbl_sedentary_sub.setStyleSheet("font-size: 11px; color: #f59e0b; font-weight: 600;")
         else:
             self.lbl_sedentary_sub.setText("久坐")
-            self.lbl_sedentary_sub.setStyleSheet("font-size: 10px; color: #64748b;")
+            self.lbl_sedentary_sub.setStyleSheet("font-size: 11px; color: #64748b;")

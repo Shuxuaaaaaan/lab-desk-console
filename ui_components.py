@@ -1,8 +1,8 @@
-from PyQt6.QtCore import Qt, QSize, pyqtSignal
+from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtWidgets import (
-    QWidget, QHBoxLayout, QVBoxLayout, QLabel, QPushButton, QSlider, QFrame
+    QWidget, QHBoxLayout, QLabel, QPushButton, QSlider, QMenu
 )
-from PyQt6.QtGui import QPainter, QColor, QPen, QBrush
+from PyQt6.QtGui import QPainter, QColor, QBrush, QAction
 
 DARK_STYLE = """
 QWidget {
@@ -24,18 +24,18 @@ QLineEdit:focus {
     background-color: #1a1e27;
 }
 
-/* 预设场景小按钮 */
+/* 预设 / 模式切换按钮 */
 QPushButton.scene-btn {
     background-color: rgba(255, 255, 255, 0.05);
     border: 1px solid rgba(255, 255, 255, 0.08);
-    border-radius: 6px;
+    border-radius: 7px;
     color: #94a3b8;
     padding: 6px 0;
     font-size: 12px;
     font-weight: 500;
 }
 QPushButton.scene-btn:hover {
-    background-color: rgba(255, 255, 255, 0.12);
+    background-color: rgba(255, 255, 255, 0.11);
     color: #f8fafc;
     border-color: rgba(255, 255, 255, 0.2);
 }
@@ -47,19 +47,49 @@ QPushButton.scene-btn[active="true"] {
     border-color: rgba(59, 130, 246, 0.7);
     color: #ffffff;
 }
+QPushButton.scene-btn:disabled {
+    background-color: rgba(255, 255, 255, 0.02);
+    border-color: rgba(255, 255, 255, 0.04);
+    color: #475569;
+}
 
-/* 齿轮图标按钮 */
-QPushButton.icon-btn {
+/* Auto 开关胶囊按钮 */
+QPushButton.pill-toggle {
     background-color: rgba(255, 255, 255, 0.06);
     border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 9px;
+    color: #94a3b8;
+    padding: 1px 8px;
+    font-size: 10px;
+    font-weight: 600;
+}
+QPushButton.pill-toggle:hover {
+    background-color: rgba(255, 255, 255, 0.12);
+    color: #e2e8f0;
+}
+QPushButton.pill-toggle[active="true"] {
+    background-color: rgba(37, 99, 235, 0.28);
+    border-color: rgba(59, 130, 246, 0.7);
+    color: #93c5fd;
+}
+QPushButton.pill-toggle:disabled {
+    background-color: rgba(255, 255, 255, 0.02);
+    border-color: rgba(255, 255, 255, 0.04);
+    color: #475569;
+}
+
+/* 顶部图标按钮 */
+QPushButton.icon-btn {
+    background-color: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.09);
     border-radius: 7px;
     color: #cbd5e1;
     font-size: 12px;
 }
 QPushButton.icon-btn:hover {
-    background-color: rgba(255, 255, 255, 0.15);
+    background-color: rgba(255, 255, 255, 0.14);
     color: #ffffff;
-    border-color: rgba(255, 255, 255, 0.25);
+    border-color: rgba(255, 255, 255, 0.24);
 }
 
 /* 主操作按钮 */
@@ -79,15 +109,58 @@ QPushButton.primary-btn:hover {
 /* 次级操作按钮 */
 QPushButton.sub-btn {
     background-color: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 7px;
+    color: #cbd5e1;
+    font-size: 11px;
+    font-weight: 500;
+    padding: 0 8px;
+}
+QPushButton.sub-btn:hover {
+    background-color: rgba(255, 255, 255, 0.12);
+    color: #ffffff;
+}
+QPushButton.sub-btn:disabled {
+    background-color: rgba(255, 255, 255, 0.02);
+    color: #475569;
+}
+
+/* 可调时长胶囊按钮 */
+QPushButton.chip-btn {
+    background-color: rgba(255, 255, 255, 0.045);
     border: 1px solid rgba(255, 255, 255, 0.08);
     border-radius: 6px;
     color: #94a3b8;
     font-size: 11px;
-    padding: 4px 8px;
+    padding: 2px 7px;
 }
-QPushButton.sub-btn:hover {
-    background-color: rgba(255, 255, 255, 0.12);
+QPushButton.chip-btn:hover {
+    background-color: rgba(255, 255, 255, 0.1);
+    border-color: rgba(255, 255, 255, 0.18);
     color: #f1f5f9;
+}
+
+/* 弹出菜单美化 */
+QMenu {
+    background-color: #181c24;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 8px;
+    color: #e2e8f0;
+    padding: 4px;
+}
+QMenu::item {
+    padding: 5px 14px;
+    border-radius: 5px;
+    font-size: 11px;
+}
+QMenu::item:selected {
+    background-color: #2563eb;
+    color: #ffffff;
+}
+QMenu::separator {
+    height: 1px;
+    background: rgba(255, 255, 255, 0.08);
+    margin: 4px 6px;
 }
 
 /* 复选框美化 */
@@ -130,10 +203,7 @@ QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
 
 
 class CardContainer(QWidget):
-    """
-    深色磨砂微件卡片
-    必须开启 WA_StyledBackground，否则 QWidget 子类在 QSS 中不会绘制背景色与边框
-    """
+    """深色磨砂微件卡片"""
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
@@ -146,8 +216,81 @@ class CardContainer(QWidget):
         """)
 
 
+class DurationChip(QPushButton):
+    """可点击选预设 + 滚轮微调的极简时长标签胶囊"""
+    value_changed = pyqtSignal(int)
+
+    def __init__(
+        self,
+        label: str,
+        value: int,
+        min_val: int,
+        max_val: int,
+        presets: list[int],
+        step: int = 5,
+        parent=None,
+    ):
+        super().__init__(parent)
+        self._label = label
+        self._value = int(value)
+        self._min_val = min_val
+        self._max_val = max_val
+        self._presets = presets
+        self._step = step
+
+        self.setProperty("class", "chip-btn")
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFixedHeight(22)
+        self.setToolTip(f"点击选择{label}时长，或悬停滚轮微调")
+        self.clicked.connect(self._open_menu)
+        self._refresh_text()
+
+    def set_value(self, val: int):
+        self._value = max(self._min_val, min(self._max_val, int(val)))
+        self._refresh_text()
+
+    def _refresh_text(self):
+        self.setText(f"{self._label} {self._value}m")
+
+    def _emit_new_value(self, val: int):
+        clamped = max(self._min_val, min(self._max_val, int(val)))
+        if clamped != self._value:
+            self._value = clamped
+            self._refresh_text()
+            self.value_changed.emit(clamped)
+
+    def wheelEvent(self, event):
+        delta = self._step if event.angleDelta().y() > 0 else -self._step
+        self._emit_new_value(self._value + delta)
+        event.accept()
+
+    def _open_menu(self):
+        menu = QMenu(self)
+        for p in self._presets:
+            mark = "✓ " if p == self._value else "   "
+            act = QAction(f"{mark}{p} 分钟", menu)
+            act.triggered.connect(lambda _, v=p: self._emit_new_value(v))
+            menu.addAction(act)
+
+        menu.addSeparator()
+        act_add5 = QAction("+5 分钟", menu)
+        act_add5.triggered.connect(lambda: self._emit_new_value(self._value + 5))
+        act_sub5 = QAction("-5 分钟", menu)
+        act_sub5.triggered.connect(lambda: self._emit_new_value(self._value - 5))
+        act_add1 = QAction("+1 分钟", menu)
+        act_add1.triggered.connect(lambda: self._emit_new_value(self._value + 1))
+        act_sub1 = QAction("-1 分钟", menu)
+        act_sub1.triggered.connect(lambda: self._emit_new_value(self._value - 1))
+        menu.addAction(act_add5)
+        menu.addAction(act_sub5)
+        menu.addAction(act_add1)
+        menu.addAction(act_sub1)
+
+        menu.exec(self.mapToGlobal(self.rect().bottomLeft()))
+
+
 class SwitchToggle(QWidget):
-    """精美开关组件"""
+    """精美开关组件（支持禁用态灰色与不可点击拦截）"""
     toggled = pyqtSignal(bool)
 
     def __init__(self, checked: bool = True, parent=None):
@@ -165,7 +308,16 @@ class SwitchToggle(QWidget):
             self.update()
             self.toggled.emit(self._checked)
 
+    def changeEvent(self, event):
+        self.setCursor(
+            Qt.CursorShape.PointingHandCursor if self.isEnabled() else Qt.CursorShape.ArrowCursor
+        )
+        self.update()
+        super().changeEvent(event)
+
     def mousePressEvent(self, event):
+        if not self.isEnabled():
+            return
         if event.button() == Qt.MouseButton.LeftButton:
             self.setChecked(not self._checked)
 
@@ -173,48 +325,21 @@ class SwitchToggle(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
 
-        # 胶囊底色
-        bg_color = QColor(37, 99, 235) if self._checked else QColor(255, 255, 255, 25)
+        enabled = self.isEnabled()
+        if not enabled:
+            bg_color = QColor(255, 255, 255, 14)
+            knob_color = QColor(148, 163, 184, 110)
+        else:
+            bg_color = QColor(37, 99, 235) if self._checked else QColor(255, 255, 255, 28)
+            knob_color = QColor("#ffffff")
+
         p.setBrush(QBrush(bg_color))
         p.setPen(Qt.PenStyle.NoPen)
         p.drawRoundedRect(0, 0, self.width(), self.height(), 9, 9)
 
-        # 滑动圆点
-        p.setBrush(QBrush(QColor("#ffffff")))
-        x = self.width() - 16 if self._checked else 3
+        p.setBrush(QBrush(knob_color))
+        x = self.width() - 16 if (self._checked and enabled) or (self._checked and not enabled) else 3
         p.drawEllipse(x, 3, 13, 13)
-
-
-class ThinProgressBar(QWidget):
-    """极细流光进度条"""
-    def __init__(self, color_hex: str = "#e2e8f0", parent=None):
-        super().__init__(parent)
-        self.setFixedHeight(4)
-        self._val = 0
-        self._color = QColor(color_hex)
-
-    def setValue(self, v: int):
-        self._val = max(0, min(100, int(v)))
-        self.update()
-
-    def setColor(self, color_hex: str):
-        self._color = QColor(color_hex)
-        self.update()
-
-    def paintEvent(self, event):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-
-        # 轨道背景
-        p.setBrush(QBrush(QColor(255, 255, 255, 20)))
-        p.setPen(Qt.PenStyle.NoPen)
-        p.drawRoundedRect(0, 0, self.width(), self.height(), 2, 2)
-
-        # 进度高亮
-        if self._val > 0:
-            p.setBrush(QBrush(self._color))
-            w = int(self.width() * (self._val / 100.0))
-            p.drawRoundedRect(0, 0, max(4, w), self.height(), 2, 2)
 
 
 class ModernSlider(QSlider):
@@ -246,6 +371,9 @@ class ModernSlider(QSlider):
                     background: #f1f5f9;
                     border-radius: 2px;
                 }
+                QSlider::sub-page:horizontal:disabled {
+                    background: rgba(148, 163, 184, 0.25);
+                }
             """
 
         self.setStyleSheet(f"""
@@ -263,6 +391,10 @@ class ModernSlider(QSlider):
             }}
             QSlider::handle:horizontal:hover {{
                 background: #f8fafc;
+            }}
+            QSlider::handle:horizontal:disabled {{
+                background: #475569;
+                border-color: rgba(0, 0, 0, 0.2);
             }}
         """)
 

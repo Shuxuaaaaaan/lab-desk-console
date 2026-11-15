@@ -234,7 +234,7 @@ class DotMatrixLCDController(QObject):
     def __init__(
         self,
         port: str = "AUTO",
-        auto_connect: bool = True,
+        power: bool = True,
         brightness: int = 80,
         mode: str = "clock",
         state_provider: Optional[Callable[[], dict]] = None,
@@ -243,9 +243,10 @@ class DotMatrixLCDController(QObject):
         super().__init__(parent)
         self._lock = threading.Lock()
         self._preferred_port = port or "AUTO"
-        self._enabled = bool(auto_connect)
+        self._power = bool(power)
         self._brightness = max(0, min(100, int(brightness)))
-        self._mode = mode or "clock"
+        m = (mode or "clock").lower()
+        self._mode = m if m in ("clock", "stats", "pomo") else "clock"
         self._state_provider = state_provider or (lambda: {})
         self._renderer = LCDFrameRenderer()
 
@@ -264,10 +265,10 @@ class DotMatrixLCDController(QObject):
         return self._connected
 
     def get_status_detail(self) -> str:
-        return self._active_port or ("未连接" if self._enabled else "已停用")
+        return self._active_port or "未连接"
 
-    def is_enabled(self) -> bool:
-        return self._enabled
+    def is_power_on(self) -> bool:
+        return self._power
 
     def get_mode(self) -> str:
         return self._mode
@@ -275,11 +276,10 @@ class DotMatrixLCDController(QObject):
     def get_brightness(self) -> int:
         return self._brightness
 
-    def set_enabled(self, enabled: bool):
+    def set_power(self, on: bool):
         with self._lock:
-            self._enabled = bool(enabled)
+            self._power = bool(on)
             self._last_sent_key = None
-        self._cmd_queue.put(("sync_enable", bool(enabled)))
         self._wake_event.set()
 
     def set_port(self, port: str):
@@ -299,6 +299,8 @@ class DotMatrixLCDController(QObject):
 
     def set_mode(self, mode: str):
         mode = (mode or "clock").lower()
+        if mode not in ("clock", "stats", "pomo"):
+            mode = "clock"
         with self._lock:
             self._mode = mode
             self._last_sent_key = None
@@ -308,7 +310,7 @@ class DotMatrixLCDController(QObject):
     def notify_state_changed(self):
         """外部状态（如番茄钟/挂灯）变化时主动触发一次刷新检查。"""
         with self._lock:
-            if self._mode in ("pomo", "clock") and self._enabled and self._connected:
+            if self._mode in ("pomo", "clock") and self._power and self._connected:
                 self._wake_event.set()
 
     def stop(self):
@@ -406,28 +408,16 @@ class DotMatrixLCDController(QObject):
             try:
                 while True:
                     cmd = self._cmd_queue.get_nowait()
-                    if cmd[0] == "sync_enable":
-                        if not cmd[1]:
-                            # 断开前如已连接，顺手熄灭画面并释放串口供其他程序使用
-                            if self._ser is not None:
-                                self._send_frame_packet(b"\x00" * 1024, 0)
-                            self._close_serial()
-                            self._emit_status(False, "已停用")
-                    elif cmd[0] == "reconnect":
+                    if cmd[0] == "reconnect":
                         self._close_serial()
                         last_reconnect_try = 0.0
             except queue.Empty:
                 pass
 
             with self._lock:
-                enabled = self._enabled
+                power = self._power
                 mode = self._mode
                 brightness = self._brightness
-
-            if not enabled:
-                self._wake_event.wait(timeout=1.0)
-                self._wake_event.clear()
-                continue
 
             now = time.monotonic()
             if self._ser is None:
@@ -441,14 +431,17 @@ class DotMatrixLCDController(QObject):
             # 节流渲染：定时刷新 1s，外部唤醒或尚无已发送帧时立即刷新
             woke = self._wake_event.is_set()
             self._wake_event.clear()
-            if woke or self._last_sent_key is None or (now - last_render_time >= 1.0):
+            if woke or self._last_sent_key is None or (power and now - last_render_time >= 1.0):
                 last_render_time = now
-                eff_bright = 0 if mode == "off" else brightness
-                try:
-                    state = self._state_provider() if mode != "off" else {}
-                    frame_bytes = self._renderer.render(mode, state)
-                except Exception:
+                if not power:
+                    eff_bright = 0
                     frame_bytes = b"\x00" * 1024
+                else:
+                    eff_bright = brightness
+                    try:
+                        frame_bytes = self._renderer.render(mode, self._state_provider())
+                    except Exception:
+                        frame_bytes = b"\x00" * 1024
 
                 key = (eff_bright, frame_bytes)
                 if key != self._last_sent_key:
@@ -457,7 +450,7 @@ class DotMatrixLCDController(QObject):
                         self._last_sent_key = key
                     else:
                         self._close_serial()
-                        self._emit_status(False, "连接断开")
+                        self._emit_status(False, "未连接")
                         last_reconnect_try = now
 
-            self._wake_event.wait(timeout=0.25)
+            self._wake_event.wait(timeout=0.25 if power else 0.8)

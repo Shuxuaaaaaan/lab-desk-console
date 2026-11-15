@@ -11,7 +11,7 @@ try:
 except Exception:
     pass
 
-from PyQt6.QtCore import Qt, QRectF, QByteArray
+from PyQt6.QtCore import Qt, QTimer, QRectF, QByteArray
 from PyQt6.QtWidgets import QApplication, QSystemTrayIcon, QMenu
 from PyQt6.QtGui import QIcon, QPainter, QAction, QPixmap
 from PyQt6.QtSvg import QSvgRenderer
@@ -110,10 +110,12 @@ class LabDeskApp:
             sedentary_minutes=self.cfg.get("timer", "sedentary_reminder_minutes", 50)
         )
 
+        self.lcd_auto_brightness = self.cfg.get("lcd", "auto_brightness", True)
+        init_lcd_bri = self.light.brightness if self.lcd_auto_brightness else self.cfg.get("lcd", "brightness", 80)
         self.lcd = DotMatrixLCDController(
             port=self.cfg.get("lcd", "port", "AUTO"),
-            auto_connect=self.cfg.get("lcd", "auto_connect", True),
-            brightness=self.cfg.get("lcd", "brightness", 80),
+            power=self.cfg.get("lcd", "power", True),
+            brightness=init_lcd_bri,
             mode=self.cfg.get("lcd", "mode", "clock"),
             state_provider=self._get_lcd_state,
         )
@@ -202,6 +204,7 @@ class LabDeskApp:
 
         # 点阵屏交互
         self.flyout.lcd_power_changed.connect(self._on_lcd_power)
+        self.flyout.lcd_auto_brightness_changed.connect(self._on_lcd_auto_brightness)
         self.flyout.lcd_brightness_changed.connect(self._on_lcd_brightness)
         self.flyout.lcd_mode_selected.connect(self._on_lcd_mode)
         self.lcd.status_changed.connect(self.flyout.update_lcd_status)
@@ -210,9 +213,9 @@ class LabDeskApp:
         # 番茄钟与健康
         self.flyout.pomodoro_toggled.connect(self._on_pomo_toggled)
         self.flyout.pomodoro_reset.connect(self._on_pomo_reset)
-        self.flyout.pomodoro_focus_delta.connect(self._on_pomo_focus_delta)
-        self.flyout.pomodoro_break_delta.connect(self._on_pomo_break_delta)
-        self.flyout.sedentary_delta.connect(self._on_sedentary_delta)
+        self.flyout.pomodoro_focus_changed.connect(self._on_pomo_focus_changed)
+        self.flyout.pomodoro_break_changed.connect(self._on_pomo_break_changed)
+        self.flyout.sedentary_changed.connect(self._on_sedentary_changed)
         self.flyout.water_drunk.connect(self._on_water_drunk)
         self.timer_mgr.pomo_tick.connect(self._on_pomo_tick)
         self.timer_mgr.pomo_phase_finished.connect(self._notify_pomo_phase_finished)
@@ -285,6 +288,7 @@ class LabDeskApp:
     def _on_light_brightness(self, bri: int):
         self.light.set_brightness(bri)
         self.cfg.set("lightbar", "current_brightness", bri)
+        self._sync_lcd_auto_brightness()
         self.lcd.notify_state_changed()
 
     def _on_light_temp(self, temp: int):
@@ -296,6 +300,7 @@ class LabDeskApp:
         self.cfg.set("lightbar", "current_brightness", bri)
         self.cfg.set("lightbar", "current_temp", temp)
         self._update_tray_icon()
+        self._sync_lcd_auto_brightness()
         self.lcd.notify_state_changed()
 
     def _on_light_hardware_changed(self, power: bool, bri: int, temp: int):
@@ -303,6 +308,7 @@ class LabDeskApp:
         self.cfg.set("lightbar", "current_brightness", bri)
         self.cfg.set("lightbar", "current_temp", temp)
         self._update_tray_icon()
+        self._sync_lcd_auto_brightness()
         self.lcd.notify_state_changed()
 
     def _update_tray_icon(self):
@@ -312,9 +318,21 @@ class LabDeskApp:
 
     # ================= 点阵屏交互 =================
 
-    def _on_lcd_power(self, enabled: bool):
-        self.lcd.set_enabled(enabled)
-        self.cfg.set("lcd", "auto_connect", enabled, immediate_save=True)
+    def _sync_lcd_auto_brightness(self):
+        if self.lcd_auto_brightness:
+            bri = self.light.brightness
+            self.lcd.set_brightness(bri)
+            QTimer.singleShot(0, lambda b=bri: self.flyout.sync_lcd_brightness_display(b))
+
+    def _on_lcd_power(self, on: bool):
+        self.lcd.set_power(on)
+        self.cfg.set("lcd", "power", on, immediate_save=True)
+
+    def _on_lcd_auto_brightness(self, enabled: bool):
+        self.lcd_auto_brightness = bool(enabled)
+        self.cfg.set("lcd", "auto_brightness", self.lcd_auto_brightness, immediate_save=True)
+        if self.lcd_auto_brightness:
+            self._sync_lcd_auto_brightness()
 
     def _on_lcd_brightness(self, bri: int):
         self.lcd.set_brightness(bri)
@@ -360,12 +378,14 @@ class LabDeskApp:
         self.pre_game_brightness = self.light.brightness
         dim_val = self.cfg.get("automation", "fullscreen_dim_brightness", 25)
         self.light.set_brightness(dim_val)
+        self._sync_lcd_auto_brightness()
 
     def _on_fullscreen_exit(self):
         """退出全屏状态（静默恢复，不弹通知）"""
         if self.cfg.get("automation", "fullscreen_game_sync", True) and hasattr(self, "pre_game_brightness") and self.pre_game_brightness is not None:
             if self.light.power:
                 self.light.set_brightness(self.pre_game_brightness)
+                self._sync_lcd_auto_brightness()
             self.pre_game_brightness = None
 
     def _on_camera_activated(self):
@@ -378,6 +398,7 @@ class LabDeskApp:
                 self.light.set_power(True)
             self.light.set_brightness(fill_val)
             self._update_tray_icon()
+            self._sync_lcd_auto_brightness()
 
     def _on_camera_deactivated(self):
         """摄像头关闭（静默恢复）"""
@@ -388,6 +409,7 @@ class LabDeskApp:
                 self.light.set_brightness(self.pre_camera_brightness)
             self.pre_camera_brightness = None
             self._update_tray_icon()
+            self._sync_lcd_auto_brightness()
 
     # ================= 番茄钟与健康关怀 =================
 
@@ -399,8 +421,8 @@ class LabDeskApp:
         self.timer_mgr.reset_pomodoro()
         self.lcd.notify_state_changed()
 
-    def _on_pomo_focus_delta(self, delta: int):
-        new_mins = self.timer_mgr.adjust_focus_minutes(delta)
+    def _on_pomo_focus_changed(self, mins: int):
+        new_mins = self.timer_mgr.set_focus_minutes(mins)
         self.cfg.set("timer", "pomodoro_focus_minutes", new_mins, immediate_save=True)
         self.flyout.update_timer_targets(
             self.timer_mgr.focus_target_minutes,
@@ -409,8 +431,8 @@ class LabDeskApp:
         )
         self.lcd.notify_state_changed()
 
-    def _on_pomo_break_delta(self, delta: int):
-        new_mins = self.timer_mgr.adjust_break_minutes(delta)
+    def _on_pomo_break_changed(self, mins: int):
+        new_mins = self.timer_mgr.set_break_minutes(mins)
         self.cfg.set("timer", "pomodoro_break_minutes", new_mins, immediate_save=True)
         self.flyout.update_timer_targets(
             self.timer_mgr.focus_target_minutes,
@@ -419,8 +441,8 @@ class LabDeskApp:
         )
         self.lcd.notify_state_changed()
 
-    def _on_sedentary_delta(self, delta: int):
-        new_mins = self.timer_mgr.adjust_sedentary_minutes(delta)
+    def _on_sedentary_changed(self, mins: int):
+        new_mins = self.timer_mgr.set_sedentary_minutes(mins)
         self.cfg.set("timer", "sedentary_reminder_minutes", new_mins, immediate_save=True)
         self.flyout.update_timer_targets(
             self.timer_mgr.focus_target_minutes,

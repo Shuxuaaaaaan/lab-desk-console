@@ -20,7 +20,8 @@ DEFAULT_CONFIG = {
     },
     "lcd": {
         "port": "AUTO",
-        "auto_connect": True,
+        "power": True,
+        "auto_brightness": True,
         "brightness": 80,
         "mode": "clock"
     },
