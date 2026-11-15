@@ -29,9 +29,9 @@
   "lcd": {
     "port": "AUTO",
     "power": true,
-    "auto_brightness": true,
+    "auto_brightness": false,
     "brightness": 85,
-    "mode": "clock"
+    "mode": "pomo"
   },
   "automation": {
     "screen_lock_sync": true,

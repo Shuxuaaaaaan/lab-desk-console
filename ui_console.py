@@ -31,8 +31,9 @@ class ConsoleFlyout(QWidget):
     pomodoro_reset = pyqtSignal()
     pomodoro_focus_changed = pyqtSignal(int)
     pomodoro_break_changed = pyqtSignal(int)
+    sedentary_toggled = pyqtSignal()
+    sedentary_reset = pyqtSignal()
     sedentary_changed = pyqtSignal(int)
-    water_drunk = pyqtSignal()
 
     settings_saved = pyqtSignal(dict)
 
@@ -358,39 +359,59 @@ class ConsoleFlyout(QWidget):
         h_line.setStyleSheet("background-color: rgba(255, 255, 255, 0.08); border: none;")
         c3_layout.addWidget(h_line)
 
-        # 第二行：久坐提醒
-        sed_row = QHBoxLayout()
-        sed_row.setSpacing(8)
+        # 第二行：久坐提醒（与番茄钟同级、同构对称设计）
+        sed_block = QVBoxLayout()
+        sed_block.setSpacing(6)
 
-        sed_left = QHBoxLayout()
-        sed_left.setSpacing(6)
-        self.lbl_sedentary_val = QLabel("0 / 50m")
-        self.lbl_sedentary_val.setStyleSheet(
-            "font-size: 14px; font-family: Consolas, monospace; font-weight: 600; color: #e2e8f0;"
+        sed_main_row = QHBoxLayout()
+        sed_main_row.setSpacing(8)
+
+        self.lbl_sed_time = QLabel("50:00")
+        self.lbl_sed_time.setStyleSheet(
+            "font-size: 18px; font-family: Consolas, monospace; font-weight: 700; color: #f8fafc;"
         )
-        self.lbl_sedentary_sub = QLabel("久坐")
-        self.lbl_sedentary_sub.setStyleSheet("font-size: 11px; color: #64748b;")
-        sed_left.addWidget(self.lbl_sedentary_val)
-        sed_left.addWidget(self.lbl_sedentary_sub)
 
-        self.chip_sedentary = DurationChip("提醒", 50, 10, 240, [30, 45, 50, 60, 90], step=5)
+        self.lbl_sedentary_sub = QLabel("久坐 · 监测中")
+        self.lbl_sedentary_sub.setStyleSheet("font-size: 11px; color: #38bdf8; font-weight: 600;")
+
+        self.btn_sed_toggle = QPushButton("暂停")
+        self.btn_sed_toggle.setFixedSize(44, 25)
+        self.btn_sed_toggle.setStyleSheet(
+            "background: rgba(59, 130, 246, 0.30); border: 1px solid rgba(59, 130, 246, 0.55); "
+            "border-radius: 7px; font-size: 11px; font-weight: 600; color: #ffffff;"
+        )
+        self.btn_sed_toggle.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_sed_toggle.clicked.connect(self.sedentary_toggled.emit)
+
+        self.btn_sed_reset = QPushButton("重置")
+        self.btn_sed_reset.setProperty("class", "sub-btn")
+        self.btn_sed_reset.setFixedSize(44, 25)
+        self.btn_sed_reset.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_sed_reset.setToolTip("喝水/活动后重置久坐计时")
+        self.btn_sed_reset.clicked.connect(self.sedentary_reset.emit)
+
+        sed_main_row.addWidget(self.lbl_sed_time)
+        sed_main_row.addWidget(self.lbl_sedentary_sub)
+        sed_main_row.addStretch()
+        sed_main_row.addWidget(self.btn_sed_toggle)
+        sed_main_row.addWidget(self.btn_sed_reset)
+        sed_block.addLayout(sed_main_row)
+
+        sed_chip_row = QHBoxLayout()
+        sed_chip_row.setSpacing(6)
+
+        self.chip_sedentary = DurationChip("间隔", 50, 10, 240, [30, 45, 50, 60, 90], step=5)
         self.chip_sedentary.value_changed.connect(self.sedentary_changed.emit)
 
-        self.btn_water = QPushButton("喝水")
-        self.btn_water.setFixedSize(44, 25)
-        self.btn_water.setStyleSheet(
-            "background: rgba(59, 130, 246, 0.18); border: 1px solid rgba(59, 130, 246, 0.35); "
-            "border-radius: 7px; font-size: 11px; font-weight: 600; color: #93c5fd;"
-        )
-        self.btn_water.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_water.setToolTip("记录喝水并重置久坐计时")
-        self.btn_water.clicked.connect(self.water_drunk.emit)
+        lbl_sed_hint = QLabel("活跃倒计时")
+        lbl_sed_hint.setStyleSheet("font-size: 10px; color: #475569;")
 
-        sed_row.addLayout(sed_left)
-        sed_row.addStretch()
-        sed_row.addWidget(self.chip_sedentary)
-        sed_row.addWidget(self.btn_water)
-        c3_layout.addLayout(sed_row)
+        sed_chip_row.addWidget(self.chip_sedentary)
+        sed_chip_row.addStretch()
+        sed_chip_row.addWidget(lbl_sed_hint)
+        sed_block.addLayout(sed_chip_row)
+
+        c3_layout.addLayout(sed_block)
 
         layout.addWidget(card_timer)
 
@@ -750,12 +771,38 @@ class ConsoleFlyout(QWidget):
             self.lbl_pomo_sub.setText(f"{phase_cn} · 待机")
             self.lbl_pomo_sub.setStyleSheet("font-size: 11px; color: #64748b; font-weight: 500;")
 
-    def update_health(self, active_mins: int, target_mins: int):
-        self.lbl_sedentary_val.setText(f"{active_mins} / {target_mins}m")
+    def update_health(self, remaining_sec: int, time_str: str, status: str, target_mins: int):
+        self.lbl_sed_time.setText(time_str)
         self.chip_sedentary.set_value(target_mins)
-        if active_mins >= target_mins:
-            self.lbl_sedentary_sub.setText("该活动了!")
+        if status == "paused":
+            self.btn_sed_toggle.setText("继续")
+            self.btn_sed_toggle.setStyleSheet(
+                "background: rgba(245, 158, 11, 0.25); border: 1px solid rgba(245, 158, 11, 0.5); "
+                "border-radius: 7px; font-size: 11px; font-weight: 600; color: #fcd34d;"
+            )
+            self.lbl_sedentary_sub.setText("久坐 · 已暂停")
             self.lbl_sedentary_sub.setStyleSheet("font-size: 11px; color: #f59e0b; font-weight: 600;")
+        elif status == "alert":
+            self.btn_sed_toggle.setText("暂停")
+            self.btn_sed_toggle.setStyleSheet(
+                "background: rgba(245, 158, 11, 0.32); border: 1px solid rgba(245, 158, 11, 0.6); "
+                "border-radius: 7px; font-size: 11px; font-weight: 600; color: #ffffff;"
+            )
+            self.lbl_sedentary_sub.setText("久坐 · 该活动了")
+            self.lbl_sedentary_sub.setStyleSheet("font-size: 11px; color: #f59e0b; font-weight: 600;")
+        elif status == "away":
+            self.btn_sed_toggle.setText("暂停")
+            self.btn_sed_toggle.setStyleSheet(
+                "background: rgba(59, 130, 246, 0.18); border: 1px solid rgba(59, 130, 246, 0.35); "
+                "border-radius: 7px; font-size: 11px; font-weight: 600; color: #93c5fd;"
+            )
+            self.lbl_sedentary_sub.setText("久坐 · 暂离暂停")
+            self.lbl_sedentary_sub.setStyleSheet("font-size: 11px; color: #64748b; font-weight: 500;")
         else:
-            self.lbl_sedentary_sub.setText("久坐")
-            self.lbl_sedentary_sub.setStyleSheet("font-size: 11px; color: #64748b;")
+            self.btn_sed_toggle.setText("暂停")
+            self.btn_sed_toggle.setStyleSheet(
+                "background: rgba(59, 130, 246, 0.30); border: 1px solid rgba(59, 130, 246, 0.55); "
+                "border-radius: 7px; font-size: 11px; font-weight: 600; color: #ffffff;"
+            )
+            self.lbl_sedentary_sub.setText("久坐 · 监测中")
+            self.lbl_sedentary_sub.setStyleSheet("font-size: 11px; color: #38bdf8; font-weight: 600;")

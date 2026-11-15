@@ -162,7 +162,9 @@ class LabDeskApp:
             self.timer_mgr.current_phase_target_seconds,
         )
         self.flyout.update_health(
-            self.timer_mgr.active_minutes,
+            self.timer_mgr.sed_remaining_seconds,
+            self.timer_mgr.get_sed_string(),
+            self.timer_mgr.get_sed_display_status(),
             self.timer_mgr.sedentary_target_minutes,
         )
 
@@ -215,8 +217,9 @@ class LabDeskApp:
         self.flyout.pomodoro_reset.connect(self._on_pomo_reset)
         self.flyout.pomodoro_focus_changed.connect(self._on_pomo_focus_changed)
         self.flyout.pomodoro_break_changed.connect(self._on_pomo_break_changed)
+        self.flyout.sedentary_toggled.connect(self.timer_mgr.toggle_sedentary)
+        self.flyout.sedentary_reset.connect(self.timer_mgr.reset_sedentary)
         self.flyout.sedentary_changed.connect(self._on_sedentary_changed)
-        self.flyout.water_drunk.connect(self._on_water_drunk)
         self.timer_mgr.pomo_tick.connect(self._on_pomo_tick)
         self.timer_mgr.pomo_phase_finished.connect(self._notify_pomo_phase_finished)
         self.timer_mgr.health_tick.connect(self.flyout.update_health)
@@ -452,9 +455,6 @@ class LabDeskApp:
 
     def _on_pomo_tick(self, remaining_sec: int, time_str: str, state: str, phase: str, target_sec: int):
         self.flyout.update_pomodoro(remaining_sec, time_str, state, phase, target_sec)
-
-    def _on_water_drunk(self):
-        self.timer_mgr.drink_water()
 
     def _notify_pomo_phase_finished(self, finished_phase: str):
         if finished_phase == "focus":
