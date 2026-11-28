@@ -1,9 +1,14 @@
+import importlib
+import os
+
 from PyQt6.QtCore import Qt, pyqtSignal, QPropertyAnimation, QEasingCurve
 from PyQt6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QLineEdit, QStackedWidget, QFrame, QApplication, QCheckBox, QScrollArea
+    QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel, QPushButton,
+    QLineEdit, QStackedWidget, QFrame, QApplication, QCheckBox, QScrollArea, QLayout
 )
 
+import lcd_extras
+from device_lcd import default_mode_rule, normalize_mode_rules
 from ui_components import (
     DARK_STYLE, CardContainer, DurationChip, SwitchToggle, ModernSlider
 )
@@ -25,7 +30,8 @@ class ConsoleFlyout(QWidget):
     lcd_power_changed = pyqtSignal(bool)
     lcd_auto_brightness_changed = pyqtSignal(bool)
     lcd_brightness_changed = pyqtSignal(int)
-    lcd_mode_selected = pyqtSignal(str)
+    lcd_modes_changed = pyqtSignal(list)
+    lcd_mode_rules_changed = pyqtSignal(dict)
 
     pomodoro_toggled = pyqtSignal()
     pomodoro_reset = pyqtSignal()
@@ -36,6 +42,7 @@ class ConsoleFlyout(QWidget):
     sedentary_changed = pyqtSignal(int)
 
     settings_saved = pyqtSignal(dict)
+    about_to_show = pyqtSignal()
 
     def __init__(self, config_manager, parent=None):
         super().__init__(parent)
@@ -43,6 +50,13 @@ class ConsoleFlyout(QWidget):
         self._drag_pos = None
         self._user_moved = False
         self._lcd_mode_buttons = {}
+        self._lcd_more_buttons = {}
+        self._lcd_more_expanded = False
+        self._lcd_schedule_expanded = False
+        self._lcd_schedule_rows = {}
+        self._lcd_mode_rules = {}
+        self._extras_ui_mtime = 0.0
+        self._lcd_modes = ["clock"]
         self._lcd_auto_brightness = True
         self._lcd_connected = False
 
@@ -264,24 +278,165 @@ class ConsoleFlyout(QWidget):
         lcd_bri_box.addWidget(self.slider_lcd_bri)
         c2_layout.addLayout(lcd_bri_box)
 
-        # 显示内容切换按钮 (无息屏按钮)
-        mode_row = QHBoxLayout()
-        mode_row.setSpacing(6)
+        # 4×2 显示页面按钮（支持单选常驻 / 多选 10 秒轮播，第 8 格为“更多”折叠列表）
+        mode_grid = QGridLayout()
+        mode_grid.setSpacing(6)
         lcd_modes = [
             ("时钟", "clock"),
             ("状态", "stats"),
             ("番茄", "pomo"),
+            ("桌宠", "pet"),
+            ("频谱", "audio"),
+            ("AI额度", "ai"),
+            ("天气", "weather"),
         ]
         self._lcd_mode_buttons = {}
-        for label, mode_key in lcd_modes:
+        for idx, (label, mode_key) in enumerate(lcd_modes):
             btn = QPushButton(label)
             btn.setProperty("class", "scene-btn")
             btn.setProperty("active", "false")
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn.clicked.connect(lambda _, m=mode_key: self._select_lcd_mode(m))
-            mode_row.addWidget(btn)
+            btn.setToolTip("支持单选常驻或多选（可自定义每页时长与轮播频率）")
+            btn.clicked.connect(lambda _, m=mode_key: self._toggle_lcd_mode(m))
+            r, c = divmod(idx, 4)
+            mode_grid.addWidget(btn, r, c)
             self._lcd_mode_buttons[mode_key] = btn
-        c2_layout.addLayout(mode_row)
+
+        self.btn_lcd_more = QPushButton("更多 ▾")
+        self.btn_lcd_more.setProperty("class", "scene-btn")
+        self.btn_lcd_more.setProperty("active", "false")
+        self.btn_lcd_more.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_lcd_more.setToolTip("展开全部扩展页面")
+        self.btn_lcd_more.clicked.connect(self._toggle_lcd_more)
+        mode_grid.addWidget(self.btn_lcd_more, 1, 3)
+        c2_layout.addLayout(mode_grid)
+
+        # “更多” 可折叠列表面板（含 22 个扩展炫酷页，支持热重载刷新）
+        self.lcd_more_drawer = QFrame()
+        self.lcd_more_drawer.setStyleSheet("""
+            QFrame {
+                background-color: rgba(15, 23, 42, 0.55);
+                border: 1px solid rgba(255, 255, 255, 0.08);
+                border-radius: 8px;
+            }
+            QPushButton.scene-btn {
+                padding: 4px 2px;
+                font-size: 11px;
+            }
+            QScrollArea {
+                background: transparent;
+                border: none;
+            }
+            QScrollBar:vertical {
+                background: transparent;
+                width: 5px;
+                margin: 2px 1px 2px 0;
+            }
+            QScrollBar::handle:vertical {
+                background: rgba(148, 163, 184, 0.35);
+                border-radius: 2px;
+                min-height: 20px;
+            }
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
+                height: 0px;
+            }
+        """)
+        drawer_outer = QVBoxLayout(self.lcd_more_drawer)
+        drawer_outer.setContentsMargins(6, 6, 4, 6)
+        drawer_outer.setSpacing(0)
+
+        self.lcd_more_scroll = QScrollArea()
+        self.lcd_more_scroll.setWidgetResizable(True)
+        self.lcd_more_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.lcd_more_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.lcd_more_scroll.setFixedHeight(190)
+
+        self.lcd_more_content = QWidget()
+        self.lcd_more_content.setStyleSheet("background: transparent;")
+        self.lcd_more_layout = QVBoxLayout(self.lcd_more_content)
+        self.lcd_more_layout.setContentsMargins(0, 0, 4, 0)
+        self.lcd_more_layout.setSpacing(6)
+        self.lcd_more_scroll.setWidget(self.lcd_more_content)
+        drawer_outer.addWidget(self.lcd_more_scroll)
+
+        self.lcd_more_drawer.setVisible(False)
+        self._populate_more_drawer(check_reload=False)
+        c2_layout.addWidget(self.lcd_more_drawer)
+
+        # 轮播节奏（每页显示秒数 + 每 N 轮展示一次）折叠抽屉
+        self.btn_lcd_schedule = QPushButton("轮播节奏 · 时长 / 频率 ▾")
+        self.btn_lcd_schedule.setProperty("class", "scene-btn")
+        self.btn_lcd_schedule.setProperty("active", "false")
+        self.btn_lcd_schedule.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_lcd_schedule.setToolTip("自定义已选页面的停留秒数，以及每隔几轮展示一次（1=每轮）")
+        self.btn_lcd_schedule.clicked.connect(self._toggle_lcd_schedule)
+        c2_layout.addWidget(self.btn_lcd_schedule)
+
+        self.lcd_schedule_drawer = QFrame()
+        self.lcd_schedule_drawer.setObjectName("lcdScheduleDrawer")
+        self.lcd_schedule_drawer.setStyleSheet("""
+            QFrame#lcdScheduleDrawer {
+                background-color: rgba(15, 23, 42, 0.55);
+                border: 1px solid rgba(255, 255, 255, 0.08);
+                border-radius: 8px;
+            }
+            QScrollArea {
+                background: transparent;
+                border: none;
+            }
+            QScrollBar:vertical {
+                background: transparent;
+                width: 5px;
+                margin: 2px 1px 2px 0;
+            }
+            QScrollBar::handle:vertical {
+                background: rgba(148, 163, 184, 0.35);
+                border-radius: 2px;
+                min-height: 18px;
+            }
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
+                height: 0px;
+            }
+        """)
+        sched_outer = QVBoxLayout(self.lcd_schedule_drawer)
+        sched_outer.setContentsMargins(8, 6, 4, 6)
+        sched_outer.setSpacing(4)
+
+        sched_hdr = QHBoxLayout()
+        sched_hdr.setSpacing(6)
+        lbl_sh_name = QLabel("已选页面")
+        lbl_sh_name.setStyleSheet("font-size: 10px; font-weight: 600; color: #64748b;")
+        lbl_sh_dur = QLabel("停留秒数")
+        lbl_sh_dur.setStyleSheet("font-size: 10px; font-weight: 600; color: #64748b;")
+        lbl_sh_dur.setFixedWidth(44)
+        lbl_sh_dur.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lbl_sh_every = QLabel("出现频率")
+        lbl_sh_every.setStyleSheet("font-size: 10px; font-weight: 600; color: #64748b;")
+        lbl_sh_every.setFixedWidth(48)
+        lbl_sh_every.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        sched_hdr.addWidget(lbl_sh_name)
+        sched_hdr.addStretch()
+        sched_hdr.addWidget(lbl_sh_dur)
+        sched_hdr.addWidget(lbl_sh_every)
+        sched_outer.addLayout(sched_hdr)
+
+        self.lcd_schedule_scroll = QScrollArea()
+        self.lcd_schedule_scroll.setWidgetResizable(True)
+        self.lcd_schedule_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.lcd_schedule_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.lcd_schedule_scroll.setFixedHeight(96)
+
+        self.lcd_schedule_content = QWidget()
+        self.lcd_schedule_content.setStyleSheet("background: transparent;")
+        self.lcd_schedule_layout = QVBoxLayout(self.lcd_schedule_content)
+        self.lcd_schedule_layout.setContentsMargins(0, 0, 4, 0)
+        self.lcd_schedule_layout.setSpacing(5)
+        self.lcd_schedule_scroll.setWidget(self.lcd_schedule_content)
+        sched_outer.addWidget(self.lcd_schedule_scroll)
+
+        self.lcd_schedule_drawer.setVisible(False)
+        self._rebuild_lcd_schedule_rows()
+        c2_layout.addWidget(self.lcd_schedule_drawer)
 
         layout.addWidget(card_lcd)
 
@@ -342,13 +497,9 @@ class ConsoleFlyout(QWidget):
         self.chip_break = DurationChip("休息", 10, 1, 60, [5, 10, 15, 20], step=5)
         self.chip_break.value_changed.connect(self.pomodoro_break_changed.emit)
 
-        lbl_cycle_hint = QLabel("循环切换")
-        lbl_cycle_hint.setStyleSheet("font-size: 10px; color: #475569;")
-
         pomo_chip_row.addWidget(self.chip_focus)
         pomo_chip_row.addWidget(self.chip_break)
         pomo_chip_row.addStretch()
-        pomo_chip_row.addWidget(lbl_cycle_hint)
         pomo_block.addLayout(pomo_chip_row)
 
         c3_layout.addLayout(pomo_block)
@@ -403,12 +554,8 @@ class ConsoleFlyout(QWidget):
         self.chip_sedentary = DurationChip("间隔", 50, 10, 240, [30, 45, 50, 60, 90], step=5)
         self.chip_sedentary.value_changed.connect(self.sedentary_changed.emit)
 
-        lbl_sed_hint = QLabel("活跃倒计时")
-        lbl_sed_hint.setStyleSheet("font-size: 10px; color: #475569;")
-
         sed_chip_row.addWidget(self.chip_sedentary)
         sed_chip_row.addStretch()
-        sed_chip_row.addWidget(lbl_sed_hint)
         sed_block.addLayout(sed_chip_row)
 
         c3_layout.addLayout(sed_block)
@@ -545,8 +692,37 @@ class ConsoleFlyout(QWidget):
         return view
 
     # ================= 动画平滑展示 / 隐藏 =================
+    def _fit_window_height(self):
+        """强制由内向外刷新布局树高度，确保展开/收起“更多”或切换设置页后窗口精确收缩回紧凑高度。"""
+        cur = self.stack.currentWidget()
+        if cur is not None:
+            for lay in reversed(cur.findChildren(QLayout)):
+                lay.invalidate()
+                lay.activate()
+            if cur.layout() is not None:
+                cur.layout().invalidate()
+                cur.layout().activate()
+            cur.updateGeometry()
+            cur_h = cur.minimumSizeHint().height()
+            self.stack.setFixedHeight(cur_h)
+            self.stack.updateGeometry()
+        if self.container.layout() is not None:
+            self.container.layout().invalidate()
+            self.container.layout().activate()
+        self.container.updateGeometry()
+        if self.layout() is not None:
+            self.layout().invalidate()
+            self.layout().activate()
+        self.setMinimumHeight(0)
+        self.setMaximumHeight(16777215)
+        target_h = self.layout().minimumSize().height() if self.layout() is not None else self.minimumSizeHint().height()
+        self.setFixedHeight(target_h)
+        self.resize(self.width(), target_h)
+
     def smooth_show(self):
-        self.adjustSize()
+        self.about_to_show.emit()
+        self._populate_more_drawer(check_reload=True)
+        self._fit_window_height()
         screen = QApplication.primaryScreen().availableGeometry()
         margin = 12
         x = screen.right() - self.width() - margin
@@ -591,7 +767,7 @@ class ConsoleFlyout(QWidget):
             self.stack.setCurrentIndex(0)
             self.btn_gear.setText("⚙")
             self.btn_gear.setToolTip("设置")
-        self.adjustSize()
+        self._fit_window_height()
 
     # ================= 滑块与操作交互 =================
     def _on_bri_slider(self, val: int):
@@ -621,9 +797,226 @@ class ConsoleFlyout(QWidget):
             self.lcd_auto_brightness_changed.emit(False)
         self.lcd_brightness_changed.emit(val)
 
-    def _select_lcd_mode(self, mode: str):
-        self.update_lcd_mode(mode)
-        self.lcd_mode_selected.emit(mode)
+    def _populate_more_drawer(self, check_reload: bool = False):
+        extras_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lcd_extras.py")
+        try:
+            mtime = os.path.getmtime(extras_path)
+        except OSError:
+            mtime = 0.0
+
+        if check_reload and mtime > self._extras_ui_mtime:
+            try:
+                importlib.reload(lcd_extras)
+            except Exception:
+                pass
+        elif self._lcd_more_buttons and mtime <= self._extras_ui_mtime:
+            return
+
+        self._extras_ui_mtime = mtime
+        while self.lcd_more_layout.count():
+            item = self.lcd_more_layout.takeAt(0)
+            w = item.widget()
+            if w is not None:
+                w.deleteLater()
+            sub_l = item.layout()
+            if sub_l is not None:
+                while sub_l.count():
+                    ci = sub_l.takeAt(0)
+                    if ci.widget():
+                        ci.widget().deleteLater()
+
+        self._lcd_more_buttons = {}
+        groups: dict[str, list[tuple[str, str]]] = {}
+        for key, title_cn, grp in getattr(lcd_extras, "EXTRA_SCENES", []):
+            groups.setdefault(grp, []).append((key, title_cn))
+
+        for grp_name, items in groups.items():
+            lbl_g = QLabel(grp_name)
+            lbl_g.setStyleSheet("font-size: 10px; font-weight: 600; color: #64748b; border: none; padding-top: 2px;")
+            self.lcd_more_layout.addWidget(lbl_g)
+
+            g_grid = QGridLayout()
+            g_grid.setSpacing(5)
+            for idx, (m_key, m_cn) in enumerate(items):
+                btn = QPushButton(m_cn)
+                btn.setProperty("class", "scene-btn")
+                btn.setProperty("active", "true" if m_key in self._lcd_modes else "false")
+                btn.setCursor(Qt.CursorShape.PointingHandCursor)
+                btn.setEnabled(self._lcd_connected)
+                btn.clicked.connect(lambda _, m=m_key: self._toggle_lcd_mode(m))
+                r, c = divmod(idx, 3)
+                g_grid.addWidget(btn, r, c)
+                self._lcd_more_buttons[m_key] = btn
+            self.lcd_more_layout.addLayout(g_grid)
+
+        self.lcd_more_layout.addStretch()
+
+    def _reposition_to_screen(self):
+        screen = QApplication.primaryScreen()
+        if screen is not None:
+            geo = screen.availableGeometry()
+            margin = 12
+            if not self._user_moved:
+                self.move(geo.right() - self.width() - margin, geo.bottom() - self.height() - margin)
+            else:
+                new_y = min(self.y(), geo.bottom() - self.height() - margin)
+                new_y = max(geo.top() + margin, new_y)
+                if new_y != self.y():
+                    self.move(self.x(), new_y)
+
+    def _toggle_lcd_more(self):
+        self._lcd_more_expanded = not self._lcd_more_expanded
+        self.lcd_more_drawer.setVisible(self._lcd_more_expanded)
+        self._refresh_more_button_visuals()
+        self._fit_window_height()
+        self._reposition_to_screen()
+
+    def _mode_display_name(self, mode: str) -> str:
+        btn = self._lcd_mode_buttons.get(mode) or self._lcd_more_buttons.get(mode)
+        if btn is not None and btn.text():
+            return btn.text()
+        return mode
+
+    def _refresh_schedule_button_visuals(self):
+        arrow = "▴" if self._lcd_schedule_expanded else "▾"
+        cnt = len(self._lcd_modes)
+        if cnt == 1:
+            m = self._lcd_modes[0]
+            rule = self._lcd_mode_rules.get(m) or default_mode_rule(m)
+            self.btn_lcd_schedule.setText(f"节奏 · {self._mode_display_name(m)} {rule['duration']}s {arrow}")
+        else:
+            self.btn_lcd_schedule.setText(f"轮播节奏 · {cnt}页 时长/频率 {arrow}")
+        has_custom = any(m in self._lcd_mode_rules for m in self._lcd_modes)
+        is_active = self._lcd_schedule_expanded or has_custom
+        self.btn_lcd_schedule.setProperty("active", "true" if is_active else "false")
+        self.btn_lcd_schedule.style().unpolish(self.btn_lcd_schedule)
+        self.btn_lcd_schedule.style().polish(self.btn_lcd_schedule)
+
+    def _toggle_lcd_schedule(self):
+        self._lcd_schedule_expanded = not self._lcd_schedule_expanded
+        if self._lcd_schedule_expanded:
+            self._rebuild_lcd_schedule_rows()
+        self.lcd_schedule_drawer.setVisible(self._lcd_schedule_expanded)
+        self._refresh_schedule_button_visuals()
+        self._fit_window_height()
+        self._reposition_to_screen()
+
+    def _rebuild_lcd_schedule_rows(self):
+        while self.lcd_schedule_layout.count():
+            item = self.lcd_schedule_layout.takeAt(0)
+            w = item.widget()
+            if w is not None:
+                w.hide()
+                w.setParent(None)
+                w.deleteLater()
+            sub_l = item.layout()
+            if sub_l is not None:
+                while sub_l.count():
+                    ci = sub_l.takeAt(0)
+                    cw = ci.widget()
+                    if cw is not None:
+                        cw.hide()
+                        cw.setParent(None)
+                        cw.deleteLater()
+
+        self._lcd_schedule_rows = {}
+        modes = self._lcd_modes or ["clock"]
+        for m_key in modes:
+            base = default_mode_rule(m_key)
+            cur = self._lcd_mode_rules.get(m_key) or {}
+            dur = int(cur.get("duration", base["duration"]))
+            every = int(cur.get("every", base["every"]))
+
+            row_w = QWidget()
+            row_l = QHBoxLayout(row_w)
+            row_l.setContentsMargins(0, 1, 0, 1)
+            row_l.setSpacing(6)
+
+            lbl_name = QLabel(self._mode_display_name(m_key))
+            lbl_name.setStyleSheet("font-size: 11px; color: #e2e8f0;")
+            row_l.addWidget(lbl_name)
+            row_l.addStretch()
+
+            chip_dur = DurationChip(
+                label="",
+                value=dur,
+                min_val=3,
+                max_val=120,
+                presets=[5, 8, 10, 12, 14, 15, 16, 20, 21, 25, 30, 45, 60],
+                step=1,
+                unit="s",
+                menu_unit="秒",
+            )
+            chip_dur.setToolTip("该页面每次展示停留的秒数（点击选择 / 滚轮增减）")
+            chip_dur.setFixedWidth(46)
+            chip_dur.setEnabled(self._lcd_connected)
+            chip_dur.value_changed.connect(lambda v, mk=m_key: self._on_rule_changed(mk, "duration", v))
+
+            chip_every = DurationChip(
+                label="",
+                value=every,
+                min_val=1,
+                max_val=20,
+                presets=[1, 2, 3, 4, 5, 6, 8, 10],
+                step=1,
+                unit="轮",
+                text_formatter=lambda v: "每轮" if v <= 1 else f"每{v}轮",
+                menu_label_formatter=lambda v: "每轮都出现 (1)" if v <= 1 else f"每 {v} 轮展示 1 次 ({v})",
+            )
+            chip_every.setToolTip("出现频率：1=每轮都出现，2=每2轮展示一次")
+            chip_every.setFixedWidth(52)
+            chip_every.setEnabled(self._lcd_connected)
+            chip_every.value_changed.connect(lambda v, mk=m_key: self._on_rule_changed(mk, "every", v))
+
+            row_l.addWidget(chip_dur)
+            row_l.addWidget(chip_every)
+            self.lcd_schedule_layout.addWidget(row_w)
+            self._lcd_schedule_rows[m_key] = (chip_dur, chip_every)
+
+        self.lcd_schedule_layout.addStretch()
+        scroll_h = min(176, max(38, len(modes) * 30 + 8))
+        self.lcd_schedule_scroll.setFixedHeight(scroll_h)
+        self._refresh_schedule_button_visuals()
+
+    def _on_rule_changed(self, mode: str, field: str, val: int):
+        rules = normalize_mode_rules(self._lcd_mode_rules)
+        base = default_mode_rule(mode)
+        cur = dict(rules.get(mode, base))
+        cur[field] = int(val)
+        if cur["duration"] == base["duration"] and cur["every"] == base["every"]:
+            rules.pop(mode, None)
+        else:
+            rules[mode] = cur
+        self._lcd_mode_rules = rules
+        self._refresh_schedule_button_visuals()
+        self.lcd_mode_rules_changed.emit(dict(self._lcd_mode_rules))
+
+    def _refresh_more_button_visuals(self):
+        extra_cnt = sum(1 for m in self._lcd_modes if m in self._lcd_more_buttons)
+        arrow = "▴" if self._lcd_more_expanded else "▾"
+        self.btn_lcd_more.setText(f"更多({extra_cnt}) {arrow}" if extra_cnt > 0 else f"更多 {arrow}")
+        is_active = self._lcd_more_expanded or extra_cnt > 0
+        self.btn_lcd_more.setProperty("active", "true" if is_active else "false")
+        self.btn_lcd_more.style().unpolish(self.btn_lcd_more)
+        self.btn_lcd_more.style().polish(self.btn_lcd_more)
+
+    def _all_lcd_order(self) -> tuple[str, ...]:
+        primary = ("clock", "stats", "pomo", "pet", "audio", "ai", "weather")
+        extras = tuple(k for k, _, _ in getattr(lcd_extras, "EXTRA_SCENES", []) if k not in primary)
+        return primary + extras
+
+    def _toggle_lcd_mode(self, mode: str):
+        cur = list(self._lcd_modes)
+        if mode in cur:
+            if len(cur) > 1:
+                cur.remove(mode)
+            else:
+                return
+        else:
+            cur.append(mode)
+        ordered = [k for k in self._all_lcd_order() if k in cur]
+        self.update_lcd_modes(ordered)
+        self.lcd_modes_changed.emit(ordered)
 
     def _load_config_to_ui(self):
         bri = self.cfg.get("lightbar", "current_brightness", 85)
@@ -646,13 +1039,18 @@ class ConsoleFlyout(QWidget):
         lcd_power = self.cfg.get("lcd", "power", True)
         lcd_auto_bri = self.cfg.get("lcd", "auto_brightness", True)
         lcd_bri = bri if lcd_auto_bri else self.cfg.get("lcd", "brightness", 80)
-        lcd_mode = self.cfg.get("lcd", "mode", "clock")
+        lcd_modes = self.cfg.get("lcd", "modes", None)
+        if not lcd_modes:
+            legacy_mode = self.cfg.get("lcd", "mode", "clock")
+            all_valid = set(self._lcd_mode_buttons) | set(self._lcd_more_buttons)
+            lcd_modes = [legacy_mode] if legacy_mode in all_valid else ["clock"]
         self.lcd_switch.blockSignals(True)
         self.lcd_switch.setChecked(lcd_power)
         self.lcd_switch.blockSignals(False)
         self.set_lcd_auto_brightness(lcd_auto_bri)
         self.sync_lcd_brightness_display(lcd_bri)
-        self.update_lcd_mode(lcd_mode)
+        self.set_lcd_mode_rules(self.cfg.get("lcd", "mode_rules", {}))
+        self.update_lcd_modes(lcd_modes)
 
         # 智能联动配置
         self.cb_screen_lock.setChecked(self.cfg.get("automation", "screen_lock_sync", True))
@@ -706,8 +1104,15 @@ class ConsoleFlyout(QWidget):
         self.lcd_switch.setEnabled(connected)
         self.btn_lcd_auto.setEnabled(connected)
         self.slider_lcd_bri.setEnabled(connected)
+        self.btn_lcd_more.setEnabled(connected)
+        self.btn_lcd_schedule.setEnabled(connected)
         for btn in self._lcd_mode_buttons.values():
             btn.setEnabled(connected)
+        for btn in self._lcd_more_buttons.values():
+            btn.setEnabled(connected)
+        for chip_dur, chip_every in self._lcd_schedule_rows.values():
+            chip_dur.setEnabled(connected)
+            chip_every.setEnabled(connected)
         self.lbl_lcd_title.setStyleSheet(
             "font-size: 12px; font-weight: 600; color: #f8fafc;"
             if connected else
@@ -727,15 +1132,29 @@ class ConsoleFlyout(QWidget):
         self.slider_lcd_bri.blockSignals(False)
         self.lbl_lcd_bri_val.setText(f"{val}%")
 
-    def update_lcd_mode(self, mode: str):
-        mode = (mode or "clock").lower()
-        if mode not in self._lcd_mode_buttons:
-            mode = "clock"
-        for key, btn in self._lcd_mode_buttons.items():
-            is_active = key == mode
+    def set_lcd_mode_rules(self, rules: dict | None):
+        self._lcd_mode_rules = normalize_mode_rules(rules)
+        self._rebuild_lcd_schedule_rows()
+        if self._lcd_schedule_expanded:
+            self._fit_window_height()
+            self._reposition_to_screen()
+
+    def update_lcd_modes(self, modes: list[str]):
+        all_btns = {**self._lcd_mode_buttons, **self._lcd_more_buttons}
+        cleaned = [m for m in (modes or []) if m in all_btns]
+        if not cleaned:
+            cleaned = ["clock"]
+        self._lcd_modes = cleaned
+        for key, btn in all_btns.items():
+            is_active = key in cleaned
             btn.setProperty("active", "true" if is_active else "false")
             btn.style().unpolish(btn)
             btn.style().polish(btn)
+        self._refresh_more_button_visuals()
+        self._rebuild_lcd_schedule_rows()
+        if self._lcd_schedule_expanded:
+            self._fit_window_height()
+            self._reposition_to_screen()
 
     def update_timer_targets(self, focus_mins: int, break_mins: int, sed_mins: int):
         self.chip_focus.set_value(focus_mins)

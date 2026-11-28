@@ -228,6 +228,10 @@ class DurationChip(QPushButton):
         max_val: int,
         presets: list[int],
         step: int = 5,
+        unit: str = "m",
+        menu_unit: str = "分钟",
+        text_formatter=None,
+        menu_label_formatter=None,
         parent=None,
     ):
         super().__init__(parent)
@@ -237,11 +241,15 @@ class DurationChip(QPushButton):
         self._max_val = max_val
         self._presets = presets
         self._step = step
+        self._unit = unit
+        self._menu_unit = menu_unit
+        self._text_formatter = text_formatter
+        self._menu_label_formatter = menu_label_formatter
 
         self.setProperty("class", "chip-btn")
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFixedHeight(22)
-        self.setToolTip(f"点击选择{label}时长，或悬停滚轮微调")
+        self.setToolTip(f"点击选择{label or '数值'}，或悬停滚轮微调")
         self.clicked.connect(self._open_menu)
         self._refresh_text()
 
@@ -250,7 +258,12 @@ class DurationChip(QPushButton):
         self._refresh_text()
 
     def _refresh_text(self):
-        self.setText(f"{self._label} {self._value}m")
+        if self._text_formatter is not None:
+            self.setText(self._text_formatter(self._value))
+        elif self._label:
+            self.setText(f"{self._label} {self._value}{self._unit}")
+        else:
+            self.setText(f"{self._value}{self._unit}")
 
     def _emit_new_value(self, val: int):
         clamped = max(self._min_val, min(self._max_val, int(val)))
@@ -268,23 +281,20 @@ class DurationChip(QPushButton):
         menu = QMenu(self)
         for p in self._presets:
             mark = "✓ " if p == self._value else "   "
-            act = QAction(f"{mark}{p} 分钟", menu)
+            lbl = self._menu_label_formatter(p) if self._menu_label_formatter else f"{p} {self._menu_unit}"
+            act = QAction(f"{mark}{lbl}", menu)
             act.triggered.connect(lambda _, v=p: self._emit_new_value(v))
             menu.addAction(act)
 
         menu.addSeparator()
-        act_add5 = QAction("+5 分钟", menu)
-        act_add5.triggered.connect(lambda: self._emit_new_value(self._value + 5))
-        act_sub5 = QAction("-5 分钟", menu)
-        act_sub5.triggered.connect(lambda: self._emit_new_value(self._value - 5))
-        act_add1 = QAction("+1 分钟", menu)
-        act_add1.triggered.connect(lambda: self._emit_new_value(self._value + 1))
-        act_sub1 = QAction("-1 分钟", menu)
-        act_sub1.triggered.connect(lambda: self._emit_new_value(self._value - 1))
-        menu.addAction(act_add5)
-        menu.addAction(act_sub5)
-        menu.addAction(act_add1)
-        menu.addAction(act_sub1)
+        big_step = max(self._step, 5 if self._max_val >= 30 else 2)
+        for d in (big_step, -big_step, 1, -1):
+            if d == 1 and big_step == 1:
+                continue
+            sign = "+" if d > 0 else ""
+            act = QAction(f"{sign}{d} {self._menu_unit}", menu)
+            act.triggered.connect(lambda _, delta=d: self._emit_new_value(self._value + delta))
+            menu.addAction(act)
 
         menu.exec(self.mapToGlobal(self.rect().bottomLeft()))
 

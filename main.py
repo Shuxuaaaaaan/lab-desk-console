@@ -23,6 +23,7 @@ from timer_manager import TimerManager
 from ui_console import ConsoleFlyout
 from register_shortcut import register_app_shortcut
 from monitors_automation import WindowsSessionMonitor, FullscreenMonitor, CameraMonitor
+from telemetry_providers import AINotificationListener
 
 APP_NAME = "LabDeskConsole"
 REG_RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
@@ -112,11 +113,16 @@ class LabDeskApp:
 
         self.lcd_auto_brightness = self.cfg.get("lcd", "auto_brightness", True)
         init_lcd_bri = self.light.brightness if self.lcd_auto_brightness else self.cfg.get("lcd", "brightness", 80)
+        init_lcd_modes = self.cfg.get("lcd", "modes", None)
+        if not init_lcd_modes:
+            legacy_m = self.cfg.get("lcd", "mode", "clock")
+            init_lcd_modes = [legacy_m] if legacy_m in ("clock", "stats", "pomo", "pet", "audio", "ai") else ["clock"]
         self.lcd = DotMatrixLCDController(
             port=self.cfg.get("lcd", "port", "AUTO"),
             power=self.cfg.get("lcd", "power", True),
             brightness=init_lcd_bri,
-            mode=self.cfg.get("lcd", "mode", "clock"),
+            modes=init_lcd_modes,
+            mode_rules=self.cfg.get("lcd", "mode_rules", {}),
             state_provider=self._get_lcd_state,
         )
 
@@ -178,6 +184,7 @@ class LabDeskApp:
         self.tray_icon.show()
 
         # 启动后台异步监控
+        self.ai_notif_listener = AINotificationListener(on_ai_alert=self._on_ai_notification)
         self.timer_mgr.start()
         self.session_monitor.start()
         self.fullscreen_monitor.start()
@@ -195,6 +202,8 @@ class LabDeskApp:
             "pomo_phase": self.timer_mgr.pomo_phase,
             "pomo_remaining": self.timer_mgr.pomo_remaining_seconds,
             "pomo_total": self.timer_mgr.current_phase_target_seconds,
+            "pomo_focus_mins": self.timer_mgr.focus_target_minutes,
+            "pomo_break_mins": self.timer_mgr.break_target_minutes,
         }
 
     def _bind_events(self):
@@ -205,12 +214,14 @@ class LabDeskApp:
         self.flyout.light_scene_selected.connect(self._on_light_scene)
 
         # 点阵屏交互
+        self.flyout.about_to_show.connect(self.lcd.reload_extras_if_needed)
         self.flyout.lcd_power_changed.connect(self._on_lcd_power)
         self.flyout.lcd_auto_brightness_changed.connect(self._on_lcd_auto_brightness)
         self.flyout.lcd_brightness_changed.connect(self._on_lcd_brightness)
-        self.flyout.lcd_mode_selected.connect(self._on_lcd_mode)
+        self.flyout.lcd_modes_changed.connect(self._on_lcd_modes)
+        self.flyout.lcd_mode_rules_changed.connect(self._on_lcd_mode_rules)
         self.lcd.status_changed.connect(self.flyout.update_lcd_status)
-        self.lcd.mode_changed.connect(self.flyout.update_lcd_mode)
+        self.lcd.modes_changed.connect(self.flyout.update_lcd_modes)
 
         # 番茄钟与健康
         self.flyout.pomodoro_toggled.connect(self._on_pomo_toggled)
@@ -341,15 +352,33 @@ class LabDeskApp:
         self.lcd.set_brightness(bri)
         self.cfg.set("lcd", "brightness", bri)
 
-    def _on_lcd_mode(self, mode: str):
-        self.lcd.set_mode(mode)
-        self.cfg.set("lcd", "mode", mode, immediate_save=True)
+    def _on_lcd_modes(self, modes: list[str]):
+        self.lcd.set_modes(modes)
+        self.cfg.set("lcd", "modes", modes, immediate_save=True)
+
+    def _on_lcd_mode_rules(self, rules: dict):
+        self.lcd.set_mode_rules(rules)
+        self.cfg.set("lcd", "mode_rules", self.lcd.get_mode_rules(), immediate_save=True)
+
+    def _on_ai_notification(self, payload):
+        if isinstance(payload, dict):
+            self.lcd.trigger_alert(
+                "ai",
+                payload.get("message") or "AI AGENT ALERT",
+                10.0,
+                ai_provider=payload.get("provider", ""),
+                ai_state=payload.get("state", ""),
+                ai_brand=payload.get("brand", ""),
+            )
+        else:
+            self.lcd.trigger_alert("ai", str(payload or "AGENT NEED INPUT!"), 10.0)
 
     # ================= 智能自动化联动 (静默优雅，杜绝通知轰炸) =================
 
     def _on_screen_lock(self):
         """Win+L 锁屏或系统休眠"""
         self.fullscreen_monitor.set_locked(True)
+        self.lcd.on_session_lock()
         if self.cfg.get("automation", "screen_lock_sync", True):
             self.was_on_before_lock = self.light.power
             self.brightness_before_lock = self.light.brightness
@@ -360,6 +389,7 @@ class LabDeskApp:
     def _on_screen_unlock(self):
         """系统解锁或睡眠唤醒"""
         self.fullscreen_monitor.set_locked(False)
+        self.lcd.on_session_unlock()
         if self.cfg.get("automation", "screen_lock_sync", True):
             if getattr(self, "was_on_before_lock", True):
                 self.light.set_power(True)
@@ -458,6 +488,7 @@ class LabDeskApp:
 
     def _notify_pomo_phase_finished(self, finished_phase: str):
         if finished_phase == "focus":
+            self.lcd.trigger_alert("timer", "BREAK! REST NOW", 10.0, ai_state="break", ai_brand="POMODORO")
             self.tray_icon.showMessage(
                 "本轮学习结束！",
                 f"已自动进入 {self.timer_mgr.break_target_minutes} 分钟休息阶段，放松活动一下吧。",
@@ -465,6 +496,7 @@ class LabDeskApp:
                 5000
             )
         else:
+            self.lcd.trigger_alert("timer", "FOCUS! WORK NOW", 10.0, ai_state="focus", ai_brand="POMODORO")
             self.tray_icon.showMessage(
                 "休息结束！",
                 f"已自动开始新一轮 {self.timer_mgr.focus_target_minutes} 分钟学习专注。",
@@ -475,6 +507,7 @@ class LabDeskApp:
 
     def _notify_sedentary(self):
         target = self.timer_mgr.sedentary_target_minutes
+        self.lcd.trigger_alert("timer", "TIME UP! MOVE NOW", 10.0, ai_state="sedentary", ai_brand="HEALTH")
         self.tray_icon.showMessage(
             "久坐关怀提醒",
             f"你已连续在工位专注工作 {target} 分钟，喝口水、放松一下双眼吧！",
@@ -511,6 +544,7 @@ class LabDeskApp:
         )
 
     def _quit_app(self):
+        self.ai_notif_listener.stop()
         self.session_monitor.stop()
         self.fullscreen_monitor.stop()
         self.camera_monitor.stop()

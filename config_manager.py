@@ -23,7 +23,8 @@ DEFAULT_CONFIG = {
         "power": True,
         "auto_brightness": True,
         "brightness": 80,
-        "mode": "clock"
+        "modes": ["clock"],
+        "mode_rules": {}
     },
     "automation": {
         "screen_lock_sync": True,
@@ -58,6 +59,10 @@ class ConfigManager:
         try:
             with open(self.config_path, "r", encoding="utf-8") as f:
                 loaded = json.load(f)
+            if isinstance(loaded.get("lcd"), dict) and "modes" not in loaded["lcd"] and "mode" in loaded["lcd"]:
+                legacy_mode = str(loaded["lcd"].pop("mode") or "clock").lower()
+                if legacy_mode in ("clock", "stats", "pomo", "pet", "audio", "ai"):
+                    loaded["lcd"]["modes"] = [legacy_mode]
             for k, v in DEFAULT_CONFIG.items():
                 if k not in loaded:
                     loaded[k] = v
