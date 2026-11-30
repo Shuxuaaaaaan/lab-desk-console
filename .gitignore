@@ -3,11 +3,24 @@ __pycache__/
 *.py[cod]
 *$py.class
 
-# C extensions
+# Runtime user config (contains local device IP/token and live state; copy config.example.json -> config.json)
+config.json
+
+# C extensions & native build outputs
 *.so
 trafficmonitor_bridge/*.dll
 trafficmonitor_bridge/*.lib
 trafficmonitor_bridge/*.pdb
+
+# Embedded firmware build artifacts & logs
+firmware/**/build/
+firmware/**/*.elf
+firmware/**/*.bin
+firmware/**/*.hex
+firmware/**/*.o
+firmware/**/*.map
+*.log
+*.pid
 
 # Distribution / packaging
 .Python

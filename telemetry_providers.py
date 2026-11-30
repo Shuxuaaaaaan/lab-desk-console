@@ -497,10 +497,17 @@ class AIQuotaProvider:
     """读取 TrafficMonitor 插件 real_quota.json，实时推算 5h/1w 百分比与重置倒计时。"""
 
     CANDIDATE_PATHS = [
-        r"C:\UserAPP\TrafficMonitor_V1.84.1_x64\TrafficMonitor\plugins\real_quota.json",
-        r"C:\Users\Shuxuan\.gemini\antigravity\scratch\trafficmonitor-ai-plugin\real_quota.json",
+        p for p in [
+            os.path.join(os.environ.get("TRAFFICMONITOR_PLUGINS_DIR", ""), "real_quota.json")
+            if os.environ.get("TRAFFICMONITOR_PLUGINS_DIR") else "",
+            r"C:\UserAPP\TrafficMonitor_V1.84.1_x64\TrafficMonitor\plugins\real_quota.json",
+            os.path.join(os.path.expanduser("~"), ".gemini", "antigravity", "scratch", "trafficmonitor-ai-plugin", "real_quota.json"),
+        ] if p
     ]
-    SYNC_SCRIPT = r"C:\UserAPP\TrafficMonitor_V1.84.1_x64\TrafficMonitor\plugins\sync_real_quotas.py"
+    SYNC_SCRIPT = os.path.join(
+        os.environ.get("TRAFFICMONITOR_PLUGINS_DIR") or r"C:\UserAPP\TrafficMonitor_V1.84.1_x64\TrafficMonitor\plugins",
+        "sync_real_quotas.py",
+    )
 
     def __init__(self):
         self._last_read = 0.0
@@ -571,7 +578,14 @@ class AIQuotaProvider:
             self._last_sync_attempt = now
             script = self.SYNC_SCRIPT
             if not os.path.exists(script):
-                script = r"C:\Users\Shuxuan\.gemini\antigravity\scratch\trafficmonitor-ai-plugin\sync_real_quotas.py"
+                script = os.path.join(
+                    os.path.expanduser("~"),
+                    ".gemini",
+                    "antigravity",
+                    "scratch",
+                    "trafficmonitor-ai-plugin",
+                    "sync_real_quotas.py",
+                )
             if os.path.exists(script):
                 def _bg():
                     try:

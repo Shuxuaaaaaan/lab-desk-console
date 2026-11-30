@@ -4,9 +4,9 @@ import threading
 
 DEFAULT_CONFIG = {
     "lightbar": {
-        "ip": "192.168.1.237",
-        "token": "09b3e686cec1bdb29dd6baa842ded2a0",
-        "did": "976172954",
+        "ip": "",
+        "token": "",
+        "did": "",
         "model": "yeelink.light.lamp22",
         "current_brightness": 85,
         "current_temp": 5000,

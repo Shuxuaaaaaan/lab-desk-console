@@ -97,9 +97,9 @@ class LabDeskApp:
 
         # 硬件与监控服务
         self.light = Mijia1SLight(
-            ip=self.cfg.get("lightbar", "ip", "192.168.1.237"),
-            token=self.cfg.get("lightbar", "token", "09b3e686cec1bdb29dd6baa842ded2a0"),
-            did=self.cfg.get("lightbar", "did", "976172954"),
+            ip=self.cfg.get("lightbar", "ip", ""),
+            token=self.cfg.get("lightbar", "token", ""),
+            did=self.cfg.get("lightbar", "did", ""),
             initial_on=self.cfg.get("lightbar", "is_on", True),
             initial_bri=self.cfg.get("lightbar", "current_brightness", 85),
             initial_temp=self.cfg.get("lightbar", "current_temp", 5000)

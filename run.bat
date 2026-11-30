@@ -1,4 +1,8 @@
 @echo off
 cd /d "%~dp0"
-start "" "C:\Users\Shuxuan\AppData\Local\Programs\Python\Python312\pythonw.exe" "main.py"
+if exist ".venv\Scripts\pythonw.exe" (
+    start "" ".venv\Scripts\pythonw.exe" "main.py"
+) else (
+    start "" "pythonw.exe" "main.py"
+)
 exit

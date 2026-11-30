@@ -161,7 +161,7 @@ def create_app_icon():
     )
 
     # 7. Super-sampled Resize & Save
-    out_dir = r"E:\Users\Documents\Projects\lab_desk_console"
+    out_dir = os.path.dirname(os.path.abspath(__file__))
     png_path = os.path.join(out_dir, "app_icon.png")
     ico_path = os.path.join(out_dir, "app_icon.ico")
 

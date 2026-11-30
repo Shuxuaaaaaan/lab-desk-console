@@ -1,0 +1,64 @@
+{
+  "lightbar": {
+    "ip": "192.168.1.x",
+    "token": "YOUR_32_HEX_MIJIA_TOKEN",
+    "did": "",
+    "model": "yeelink.light.lamp22",
+    "current_brightness": 85,
+    "current_temp": 5000,
+    "is_on": true,
+    "presets": {
+      "work": {
+        "brightness": 85,
+        "temp": 5000
+      },
+      "study": {
+        "brightness": 100,
+        "temp": 4000
+      },
+      "entertainment": {
+        "brightness": 30,
+        "temp": 3000
+      },
+      "rest": {
+        "brightness": 15,
+        "temp": 2700
+      }
+    }
+  },
+  "lcd": {
+    "port": "AUTO",
+    "power": true,
+    "auto_brightness": true,
+    "brightness": 80,
+    "modes": [
+      "clock",
+      "stats",
+      "pomo",
+      "weather",
+      "vocab_card"
+    ],
+    "mode_rules": {
+      "clock": {
+        "duration": 15,
+        "every": 1
+      },
+      "vocab_card": {
+        "duration": 18,
+        "every": 2
+      }
+    }
+  },
+  "automation": {
+    "screen_lock_sync": true,
+    "fullscreen_game_sync": true,
+    "camera_sync": true,
+    "fullscreen_dim_brightness": 25,
+    "camera_fill_brightness": 100
+  },
+  "timer": {
+    "pomodoro_focus_minutes": 30,
+    "pomodoro_break_minutes": 10,
+    "sedentary_reminder_minutes": 50
+  }
+}

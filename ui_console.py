@@ -645,7 +645,7 @@ class ConsoleFlyout(QWidget):
         chw_layout.addWidget(lbl_hw_title)
 
         self.in_lamp_ip = QLineEdit()
-        self.in_lamp_ip.setPlaceholderText("挂灯局域网 IP (如 192.168.1.237)")
+        self.in_lamp_ip.setPlaceholderText("挂灯局域网 IP (如 192.168.1.x)")
         self.in_lamp_token = QLineEdit()
         self.in_lamp_token.setPlaceholderText("挂灯 32 位 Token")
         self.in_lcd_port = QLineEdit()
@@ -1060,8 +1060,8 @@ class ConsoleFlyout(QWidget):
         self.in_camera_fill.setText(str(self.cfg.get("automation", "camera_fill_brightness", 100)))
 
         # 硬件配置
-        self.in_lamp_ip.setText(self.cfg.get("lightbar", "ip", "192.168.1.237"))
-        self.in_lamp_token.setText(self.cfg.get("lightbar", "token", "09b3e686cec1bdb29dd6baa842ded2a0"))
+        self.in_lamp_ip.setText(self.cfg.get("lightbar", "ip", ""))
+        self.in_lamp_token.setText(self.cfg.get("lightbar", "token", ""))
         self.in_lcd_port.setText(self.cfg.get("lcd", "port", "AUTO"))
 
         # 定时配置

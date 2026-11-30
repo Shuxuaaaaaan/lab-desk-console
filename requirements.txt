@@ -1,0 +1,25 @@
+# Core GUI & Hardware Communication
+PyQt6>=6.6.0
+pyserial>=3.5
+Pillow>=10.0.0
+pycryptodome>=3.19.0
+numpy>=1.26.0
+requests>=2.31.0
+
+# Windows Native Integration (Shortcut, Screen Lock / Game / Camera Automation)
+pywin32>=306; sys_platform == "win32"
+
+# Optional: Real-time System Loopback Audio Spectrum (for VU / EQ / Vinyl visualizers)
+PyAudioWPatch>=0.2.12.6; sys_platform == "win32"
+
+# Optional: Windows Media Metadata (SMTC) & AI Coding Assistant Notification Mirroring
+winrt-runtime>=3.0.0; sys_platform == "win32"
+winrt-Windows.Foundation>=3.0.0; sys_platform == "win32"
+winrt-Windows.Foundation.Collections>=3.0.0; sys_platform == "win32"
+winrt-Windows.Media.Control>=3.0.0; sys_platform == "win32"
+winrt-Windows.UI.Notifications>=3.0.0; sys_platform == "win32"
+winrt-Windows.UI.Notifications.Management>=3.0.0; sys_platform == "win32"
+
+# Optional: Standalone STM32 LCD Image/Video Test Console (firmware/stm32f103_usb_lcd/tools/standalone_console.py)
+# opencv-python>=4.9.0
+# psutil>=5.9.0
