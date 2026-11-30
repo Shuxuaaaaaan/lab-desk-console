@@ -19,6 +19,12 @@
 专为实验室、科研工位与桌面极简党打造的**软硬件一体桌面智能控制中心**。项目整合 **Windows 悬浮控制台上位机**、**TrafficMonitor 共享内存硬件桥接插件** 与 **STM32F103C8T6 + ST7920 128×64 USB 副屏固件**，兼顾米家挂灯局域网毫秒级直连、47 种点阵副屏视效、多 AI 编程助手状态接管、循环番茄专注与英语六级词汇记忆。
 
 <div align="center">
+  <img src="docs/images/real_desk_showcase.jpg" alt="工位实拍：上位机悬浮台与 STM32 128x64 点阵副屏同屏联动" width="96%" />
+</div>
+
+<br />
+
+<div align="center">
   <img src="docs/images/desktop_console.png" alt="Lab Desk Console 悬浮控制面板展示" width="96%" />
 </div>
 
@@ -74,7 +80,13 @@
   <img src="docs/images/system_architecture_wiring.png" alt="系统架构、STM32 接线图与 USB CDC 协议总览" width="96%" />
 </div>
 
-> 📌 详细引脚定义、协议字节格式、独立测试工具及 ST-Link 烧录命令请参阅：👉 **[STM32 固件与接线文档](firmware/stm32f103_usb_lcd/README.md)**
+<br />
+
+<div align="center">
+  <img src="docs/images/hardware_pcb_photos.jpg" alt="STM32F103C8T6 洞洞板焊接与 12864B 背面合体实拍" width="96%" />
+</div>
+
+> 📌 详细引脚定义（含 `PA8` 三极管背光驱动说明）、协议字节格式、独立测试工具及 ST-Link 烧录命令请参阅：👉 **[STM32 固件与接线文档](firmware/stm32f103_usb_lcd/README.md)**
 
 ---
 

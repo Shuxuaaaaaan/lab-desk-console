@@ -2,6 +2,10 @@
 
 基于 **STM32F103C8T6 + ST7920 128×64 单色点阵液晶 + libopencm3 USB CDC** 开发的桌搭 USB 副屏下位机工程。无需额外 USB 转串口芯片，直接通过芯片原生 USBFS 全速接口枚举为虚拟串口（VID `0x0483` / PID `0x5740`），配合上行帧差算法实现低延迟桌面动态渲染与背光无级调光。
 
+<div align="center">
+  <img src="../../docs/images/hardware_pcb_photos.jpg" alt="STM32F103C8T6 载板焊接与 12864B V2.0 直插合体实拍" width="96%" />
+</div>
+
 ---
 
 ## 🔌 硬件接线表（STM32F103C8T6 ↔ ST7920 12864）
@@ -13,7 +17,7 @@
 | **E (SCLK/CLK)** | 串行时钟线 | `PB7` | 推挽输出 |
 | **PSB** | 串并口选择 | `PB6` | 固件上电拉低，固定启用串行通信 |
 | **RST** | 液晶硬复位 | `PB5` | 上电延时拉高复位 |
-| **BLA / LEDA** | 背光阳极 PWM | `PA8` (`TIM1_CH1`) | 1 kHz PWM（`0 ~ 100` 亮度映射 `CCR1 = val * 10`） |
+| **BLA / BLK** | 背光 PWM 调光 | `PA8` (`TIM1_CH1`) | 1 kHz PWM（`0 ~ 100`）；建议经限流电阻 + NPN 三极管扩流驱动背光，勿由 IO 直接承受大电流 |
 | **USB D- / D+** | 原生 USB 通信 | `PA11` / `PA12` | 固件内置 `PA12` 上电软件重枚举，插线即认 |
 | **SWDIO / SWCLK** | 烧录调试接口 | `PA13` / `PA14` | ST-Link / DAP-Link 烧录 |
 
