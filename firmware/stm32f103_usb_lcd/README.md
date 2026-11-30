@@ -1,97 +1,76 @@
-# STM32F103 128×64 USB 点阵副屏固件
+# STM32F103 128x64 USB 点阵副屏固件
 
-基于 **STM32F103C8T6 + ST7920 128×64 单色点阵液晶 + libopencm3 USB CDC** 开发的桌搭 USB 副屏下位机工程。无需额外 USB 转串口芯片，直接通过芯片原生 USBFS 全速接口枚举为虚拟串口（VID `0x0483` / PID `0x5740`），配合上行帧差算法实现低延迟桌面动态渲染与背光无级调光。
+基于 `STM32F103C8T6 + ST7920 128x64` 液晶与 `libopencm3` 实现的 USB 副屏固件。通过芯片原生 USBFS 接口枚举为 CDC 虚拟串口（`VID 0x0483` / `PID 0x5740`），无需额外 USB 转串口芯片；固件内置双缓冲脏块差分刷新（局部变化实测约 `15 fps`）及 `TIM1_CH1` 背光 PWM 调光。
 
-<div align="center">
-  <img src="../../docs/images/hardware_pcb_photos.jpg" alt="STM32F103C8T6 载板焊接与 12864B V2.0 直插合体实拍" width="96%" />
-</div>
+![硬件焊接与合体实拍](../../docs/images/hardware_pcb_photos.png)
 
----
+## 硬件接线（STM32F103C8T6 <-> ST7920）
 
-## 🔌 硬件接线表（STM32F103C8T6 ↔ ST7920 12864）
-
-| ST7920 液晶引脚 | 功能说明 | STM32F103 引脚 | 备注 |
+| ST7920 引脚 | 功能 | STM32 引脚 | 说明 |
 | :--- | :--- | :--- | :--- |
-| **RS (CS)** | 串行片选信号 | `PB9` | 推挽输出 |
-| **R/W (SID/DATA)** | 串行数据线 | `PB8` | 推挽输出 |
-| **E (SCLK/CLK)** | 串行时钟线 | `PB7` | 推挽输出 |
-| **PSB** | 串并口选择 | `PB6` | 固件上电拉低，固定启用串行通信 |
-| **RST** | 液晶硬复位 | `PB5` | 上电延时拉高复位 |
-| **BLA / BLK** | 背光 PWM 调光 | `PA8` (`TIM1_CH1`) | 1 kHz PWM（`0 ~ 100`）；建议经限流电阻 + NPN 三极管扩流驱动背光，勿由 IO 直接承受大电流 |
-| **USB D- / D+** | 原生 USB 通信 | `PA11` / `PA12` | 固件内置 `PA12` 上电软件重枚举，插线即认 |
-| **SWDIO / SWCLK** | 烧录调试接口 | `PA13` / `PA14` | ST-Link / DAP-Link 烧录 |
+| `RS` (`CS`) | 串行片选 | `PB9` | 推挽输出 |
+| `R/W` (`DATA`) | 串行数据 | `PB8` | 推挽输出 |
+| `E` (`CLK`) | 串行时钟 | `PB7` | 推挽输出 |
+| `PSB` | 串并口选择 | `PB6` | 固件上电拉低，固定串行模式 |
+| `RST` | 硬件复位 | `PB5` | 上电延时拉高复位 |
+| `BLA` / `BLK` | 背光 PWM | `PA8` (`TIM1_CH1`) | 1 kHz PWM（`0..100` 映射 `CCR1 = val * 10`）；建议经限流电阻与 NPN 三极管驱动背光 |
+| `USB D-` / `D+` | USBFS 数据 | `PA11` / `PA12` | 启动时控制 `PA12` 软件重枚举 |
+| `SWDIO` / `SWCLK` | 调试烧录 | `PA13` / `PA14` | ST-Link / DAP-Link 接口 |
 
----
+## 编译与烧录
 
-## 🛠️ 固件编译与烧录
-
-### 环境依赖
-- **ARM GCC 工具链**：`arm-none-eabi-gcc`（已安装 **STM32CubeCLT** 或将其加入 `PATH` 即可）
-- **依赖库**：已裁剪内置 `third_party/libopencm3/`（仅保留 Cortex-M3 / USB / STM32F1 必需文件，保留原 LGPLv3 / GPLv3 协议声明）
-
-### 一键编译
+需要 `arm-none-eabi-gcc`（加入 `PATH` 或安装 STM32CubeCLT）。`third_party/libopencm3/` 已按 STM32F1 + USB CDC 实际编译依赖裁剪内置。
 
 ```powershell
-cd firmware/stm32f103_usb_lcd
+cd firmware\stm32f103_usb_lcd
 .\build.ps1
 ```
 
-编译产物默认输出至 `firmware/stm32f103_usb_lcd/build/`（已配置 `.gitignore` 不追踪二进制）：
-- `usb_lcd.elf` / `usb_lcd.bin` / `usb_lcd.hex`：USB 点阵副屏正式固件
-- `lcd_selftest.elf` / `lcd_selftest.bin`：裸机上电自检固件（不走 USB，在屏幕打印测试文字并执行背光呼吸灯，方便验证接线）
-
-### 烧录示例
+产物输出至 `build/`（已忽略）：
+- `usb_lcd.elf` / `usb_lcd.bin` / `usb_lcd.hex`：USB 副屏正式固件（`text` 段约 `6.4 KB`）
+- `lcd_selftest.elf` / `lcd_selftest.bin`：裸机接线自检固件（不走 USB，上电打印测试文字并执行 `PA8` 呼吸灯）
 
 ```bash
-# 方式 A：STM32CubeProgrammer CLI / ST-Link
+# STM32CubeProgrammer
 STM32_Programmer_CLI -c port=SWD -w build/usb_lcd.bin 0x08000000 -v -rst
 
-# 方式 B：OpenOCD + ST-Link
+# OpenOCD
 openocd -f interface/stlink.cfg -f target/stm32f103x.cfg -c "program build/usb_lcd.elf verify reset exit"
 ```
 
----
+## USB CDC 二进制协议
 
-## 📡 USB CDC 精简二进制协议
+虚拟串口打开参数建议 `921600, 8N1`。文本命令以 `\n` 结尾，响应以 `\r\n` 结尾。
 
-固件将 STM32 模拟为 USB CDC 虚拟串口设备（建议打开参数 `921600, 8N1`，实际吞吐不受 UART 波特率限制）。所有文本命令以 `\n` 结尾，响应以 `\r\n` 结尾。
+### 命令列表
 
-### 1. 握手检测 `PING`
-
-```text
-Host  ->  PING\n
-MCU   <-  OK PONG\r\n
-```
-
-### 2. 发送整帧画面与背光 `FRAME`
-
-`FRAME\n` 后紧跟 **1029 字节二进制负载**：
+1. **握手**：`PING\n` -> `OK PONG\r\n`
+2. **发送帧**：`FRAME\n` 后紧接 **1029 字节二进制数据**：
 
 ```text
-+------------+--------------+--------------------+------------------+
-|  FRAME\n   |  亮度 (1 B)  |  点阵像素 (1024 B) |  CRC32 (4 B LE)  |
-|  6 bytes   |   0 ~ 100    | 128×64, MSB first  |  IEEE CRC-32/LE  |
-+------------+--------------+--------------------+------------------+
++------------+------------------+---------------------------+--------------------+
+| FRAME\n    | 亮度 (1 B)       | 1-bit 点阵数据 (1024 B)   | IEEE CRC32 (4 B LE)|
+| 6 bytes    | uint8 (0..100)   | 128x64, 每行16B, MSB居左  | crc32(亮度 + 点阵) |
++------------+------------------+---------------------------+--------------------+
 ```
 
-- **点阵编码**：逐行从上到下（`y = 0..63`），每行 16 字节（`x = 0..127`），高位在左，置 `1` 表示点亮/反色置位。
-- **校验范围**：`CRC32` 使用标准 IEEE CRC-32（与 Python `zlib.crc32` 一致），计算范围为 **1 字节亮度 + 1024 字节点阵**，不含 `FRAME\n` 头。
-- **差分渲染优化**：固件内置 `previous_frame[1024]` 双缓冲与邻近脏块合并逻辑，仅向 ST7920 CGRAM 发送发生变化的字区块；实测局部更新约 `15 fps`（整屏随机噪声约 `191 ms/帧`）。
+每帧发送后应等待 `OK FRAME\r\n` 再发送下一帧。
 
-#### 返回状态码
-- `OK FRAME\r\n`：校验通过、背光与画面已刷新
+### 错误码
+
 - `ERR CRC32\r\n`：CRC32 校验失败，本帧丢弃
 - `ERR BRIGHT\r\n`：亮度值大于 100
-- `ERR COMMAND\r\n`：未识别的 ASCII 指令
-- `ERR TIMEOUT\r\n`：二进制帧接收中途卡顿超过约 2 秒（可随后发送 `PING\n` 恢复）
+- `ERR COMMAND\r\n`：未识别命令
+- `ERR TOO LONG\r\n`：命令缓冲区溢出
+- `ERR TIMEOUT\r\n`：二进制接收中断超过约 `2 s`，可发送 `PING\n` 恢复
 
-#### Python 发送最小示例
+### 最小发送示例
 
 ```python
 import struct, zlib, serial
 
 brightness = 65
-pixels = bytes(1024)  # 128x64 monochrome bitmap
+pixels = bytes(1024)
 payload = bytes([brightness]) + pixels
 packet = b"FRAME\n" + payload + struct.pack("<I", zlib.crc32(payload))
 
@@ -100,14 +79,8 @@ with serial.Serial("COM9", 921600, timeout=5) as ser:
     print(ser.readline())  # b'OK FRAME\r\n'
 ```
 
----
+## 独立调试工具 (`tools/`)
 
-## 🧪 独立测试工具 (`tools/`)
-
-脱离主中控台时，也可直接用 `tools/` 下的脚本调试硬件屏幕：
-- **`send_frame.py`**：发送默认测试图或任意图片至点阵屏
-  ```bash
-  python tools/send_frame.py --port COM9 --brightness 70 path/to/image.png
-  ```
-- **`animate_logo.py`**：循环播放呼吸旋转动画测试刷新率
-- **`standalone_console.py`**（或双击 `launch_console.cmd`）：独立 Tkinter 小工具，支持图片二值化、本地视频实时串流、文字渲染及简易系统监控
+- `send_frame.py`：发送测试图或指定图片，`python tools/send_frame.py --port COM9 --brightness 70 [图片路径]`
+- `animate_logo.py`：循环发送动画帧以测试刷新率
+- `standalone_console.py` / `launch_console.cmd`：独立 Tkinter 测试台，支持图片二值化、本地视频串流、文字排版及 `psutil` 简易系统监控（需安装 `opencv-python` 与 `psutil`）
